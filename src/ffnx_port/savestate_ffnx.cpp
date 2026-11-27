@@ -60,6 +60,7 @@ int ss_save(void *, ff7_ss_writer put, void *buf) {
 // default_texture_id, saveload.cpp), and destroying a bgfx handle twice frees whatever got it
 // next.
 void ss_before_load(void *) {
+    ffnx_ss_loads++;                    // ffnx_guest.h: FFNx's scratch blocks in the game heap are gone
     std::set<uint32_t> gone;
     for (uint32_t a : g_sets) {
         VOBJ(texture_set, ts, (uintptr_t)a);   // FF7's or FF8's layout
@@ -216,9 +217,31 @@ void deferred_after_load(void *) {
 }
 const ff7_savestate_hook g_deferred_hook = { "ffnx-deferred", nullptr, deferred_save, nullptr, deferred_restore, deferred_after_load };
 
+// ---- the blocks FFNx keeps in the game heap that the game reads (ffnx_guest.h: the blend mode
+// table, the key array, the movie camera data, the field model VRAM arrays, the battle swirl's
+// texture; GitHub #20). The state's heap has the ones its own session had: point at those. A
+// state without the record gets new ones on next use (the old pointers name memory the restored
+// heap gives to something else; writing there corrupted it).
+uint32_t g_kept[FFNX_KEPT_COUNT];
+bool g_kept_have;
+int kept_save(void *, ff7_ss_writer put, void *buf) {
+    uint32_t v[FFNX_KEPT_COUNT];
+    for (int i = 0; i < FFNX_KEPT_COUNT; i++) v[i] = ffnx_kept[i] ? guest::to_va(ffnx_kept[i]) : 0;
+    return put(buf, v, sizeof v);
+}
+void kept_restore(void *, const void *data, size_t n) {
+    g_kept_have = n == sizeof g_kept;
+    if (g_kept_have) std::memcpy(g_kept, data, n);
+}
+void kept_after_load(void *) {
+    for (int i = 0; i < FFNX_KEPT_COUNT; i++) ffnx_kept[i] = g_kept_have && g_kept[i] ? guest::ptr_of<void>(g_kept[i]) : nullptr;
+    g_kept_have = false;
+}
+const ff7_savestate_hook g_kept_hook = { "ffnx-kept", nullptr, kept_save, nullptr, kept_restore, kept_after_load };
+
 struct Register {
     Register() { ff7_savestate_register(&g_hook); ff7_savestate_register(&g_scene_hook); ff7_savestate_register(&g_prompts_hook);
-                 ff7_savestate_register(&g_deferred_hook); }
+                 ff7_savestate_register(&g_deferred_hook); ff7_savestate_register(&g_kept_hook); }
 } g_register;
 
 }  // namespace

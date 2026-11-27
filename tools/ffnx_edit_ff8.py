@@ -106,7 +106,7 @@ FF8_EDITS = [
     ('movies.cpp', 'uint8_t ff8_movie_cam_buffer[2*1024*1024]; // 2MB',
      '// FF8Recomp: the game reads the camera data itself: guest heap, allocated on first use\n'
      'static uint8_t (*ff8_movie_cam_buffer_get())[2*1024*1024] {\n'
-     '\tstatic uint8_t (*p)[2*1024*1024] = nullptr;\n'
+     '\tauto *&p = reinterpret_cast<uint8_t (*&)[2*1024*1024]>(ffnx_kept[FFNX_KEPT_MOVIE_CAM]);   // kept with save states (ffnx_guest.h)\n'
      '\tif (!p) p = (uint8_t (*)[2*1024*1024])guest_calloc(1, 2*1024*1024);\n'
      '\tif (!p) guest::fatal("ff8_movie_cam_buffer: guest heap exhausted", 2*1024*1024);\n'
      '\treturn p;\n'
@@ -117,11 +117,30 @@ FF8_EDITS = [
     # the bridge's bounce copies one struct for a host pointer, so they live in guest memory.
     ('ff8/vram.cpp', '\tVramPos tex_vram_pos[FIELD_VRAM_POS_LENGTH] = {}, pal_vram_pos[FIELD_VRAM_POS_LENGTH] = {};',
      '\t// FF8Recomp: guest memory (the game reads the whole arrays), cleared for each call\n'
-     '\tstatic VramPos *ff8r_vram_pos_arrays = nullptr;\n'
+     '\tauto *&ff8r_vram_pos_arrays = reinterpret_cast<VramPos *&>(ffnx_kept[FFNX_KEPT_VRAM_POS]);   // kept with save states (ffnx_guest.h)\n'
      '\tif (!ff8r_vram_pos_arrays) ff8r_vram_pos_arrays = (VramPos *)guest_calloc(2 * FIELD_VRAM_POS_LENGTH, sizeof(VramPos));\n'
      '\tif (!ff8r_vram_pos_arrays) guest::fatal("ff8_field_open_chara_one: guest heap exhausted", 0);\n'
      '\tVramPos *tex_vram_pos = ff8r_vram_pos_arrays, *pal_vram_pos = ff8r_vram_pos_arrays + FIELD_VRAM_POS_LENGTH;\n'
      '\tmemset(ff8r_vram_pos_arrays, 0, 2 * FIELD_VRAM_POS_LENGTH * sizeof(VramPos));'),
+
+    # Save states (GitHub #20): a load replaces the whole game heap, so a block FFNx keeps a host
+    # pointer to across frames must not be there, or its writes and frees land in the restored
+    # game. The texture reload fix's copies of image data (written and freed inside the game's
+    # texture page reload, sub_4653B0) and texture mods' decoded images are FFNx's own: host memory.
+    ('ff8_opengl.cpp', '\t\tdriver_free(reload_buffer[reload_buffer_index].image_data);\n',
+     '\t\tfree(reload_buffer[reload_buffer_index].image_data);   // FF8Recomp: host memory (save states)\n'),
+    ('ff8_opengl.cpp', '\t\treload_buffer[reload_buffer_index].image_data = (char*)driver_malloc(size);\n',
+     '\t\treload_buffer[reload_buffer_index].image_data = (char*)malloc(size);   // FF8Recomp: host memory (save states)\n'),
+    ('ff8/texture_packer.cpp', '\t\tuint32_t *imageData = (uint32_t*)driver_malloc(newTexture.pixelW() * newTexture.h() * 4);\n',
+     '\t\tuint32_t *imageData = (uint32_t*)malloc(newTexture.pixelW() * newTexture.h() * 4);   // FF8Recomp: host memory (save states)\n'),
+    ('ff8/texture_packer.cpp', '\t\t\tdriver_free(imageData);\n',
+     '\t\t\tfree(imageData);\n'),
+    ('ff8/mod.cpp', '\t\tdriver_free(_image);\n',
+     '\t\tfree(_image);   // FF8Recomp: host memory (texture_packer.cpp)\n'),
+    # The battle swirl's last framebuffer texture is the game's (a tex_header): it travels with
+    # the state, so the next swirl destroys the restored game's one, not another heap's.
+    ('ff8_opengl.cpp', '\tstatic struct tex_header *last_tex_header = 0;\n',
+     '\tauto *&last_tex_header = reinterpret_cast<struct tex_header *&>(ffnx_kept[FFNX_KEPT_SWIRL_TEX]);   // FF8Recomp: kept with save states\n'),
 
     # FFNx tables the game reads through FFNx's patches: in the fixed guest block
     ('ff8/battle/ai.cpp', 'static uint8_t ff8_ai_index_table[FF8_AI_INDEX_TABLE_SIZE];',

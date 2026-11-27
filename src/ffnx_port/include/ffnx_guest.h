@@ -32,12 +32,31 @@ template <typename T> inline uint32_t ffnx_va(T &&x) { return ffnx_guest_va(std:
 // A pointer printed in a trace line: its low 32 bits, never checked.
 inline uint32_t ffnx_trace_ptr(const void *p) { return static_cast<uint32_t>(reinterpret_cast<uintptr_t>(p)); }
 
+// Save states (src/ffnx_port/savestate_ffnx.cpp, GitHub #20). A load replaces the whole game
+// heap, so a block FFNx keeps there across frames is gone: its address now belongs to whatever
+// the restored game had there, and writing or freeing it corrupts the restored heap.
+// ffnx_ss_loads counts the loads; a temporary buffer compares it and allocates again.
+inline unsigned ffnx_ss_loads = 0;
+// The blocks the game itself reads (it may keep their address) travel with the state instead:
+// after a load each names the block the restored game had, or none (allocated on next use).
+enum {
+    FFNX_KEPT_BLEND_MODES,   // common.cpp: the blend mode table the game keeps a pointer to
+    FFNX_KEPT_KEYS,          // input.cpp: the key array handed to the game
+    FFNX_KEPT_MOVIE_CAM,     // movies.cpp: FF8's movie camera data
+    FFNX_KEPT_VRAM_POS,      // ff8/vram.cpp: the field model VRAM position arrays
+    FFNX_KEPT_SWIRL_TEX,     // ff8_opengl.cpp: the battle swirl's last framebuffer texture
+    FFNX_KEPT_COUNT
+};
+inline void *ffnx_kept[FFNX_KEPT_COUNT];
+
 // A guest-memory copy of n elements in a per-call-site scratch buffer that grows as needed
 // and is reused (single game thread). For FFNx's temporary copies of game data that end up
 // behind gptr members of a native struct copy (gl.cpp's facial vertices, ...).
 template <typename T, int Site> inline T *ffnx_guest_scratch(const T *data, size_t n) {
     static T *buf = nullptr;
     static size_t cap = 0;
+    static unsigned loads = 0;
+    if (loads != ffnx_ss_loads) { buf = nullptr; cap = 0; loads = ffnx_ss_loads; }   // a load replaced the heap
     if (n > cap) {
         if (buf) guest_free(buf);
         cap = n + n / 2 + 16;

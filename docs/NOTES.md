@@ -348,3 +348,18 @@ repository.
   receive EXP"; x2 92+13 -> 184+26, paid (41155 + 210 = 41365); x5 92 -> 460, paid; x10 92+11 -> 920+110, all three
   level up (42->43, 47->48, 25->26). x0: the GFs still gain (bottom screen: Shiva +92, Ifrit +46, Quezacotl +23).
   The 2013 release, x0: 0 and "Didn't receive EXP".
+
+## 2026-11-27 Save states: FFNx's blocks in the game heap (#20, 0.2.10)
+- #20's report zip (Remastered, 60 FPS, 4:3): fresh launch, load slot 1 (saved in an earlier launch), soon after
+  `[guest_alloc] FATAL: free of a corrupt or foreign guest block`, a texture page's image freed in the game's reload
+  (0x464BD0 -> FFNx read_vram_to_buffer_parent_call2 -> 0x4653B0 -> free); a screenshot after a load shows flat textures.
+- Same cause as FF7Recomp #77, never ported here: a load replaces the whole game heap, but FFNx kept host pointers to
+  blocks it had allocated there (driver_malloc is guest_malloc on Android) and went on writing and freeing them, now in
+  the restored game's memory: the texture decode picture (every upload, the load's own included), the key array (every
+  frame), the texture reload fix's copies (written and freed inside 0x4653B0), texture mods' decoded images, the field
+  model VRAM arrays (each field), the movie camera data, the battle swirl's framebuffer texture.
+- FFNx-only buffers are host memory now (common.cpp image_data_cache, ff8_opengl.cpp reload_buffer, TextureRawImage).
+  The ones the game reads live in ffnx_kept[] (ffnx_guest.h) and travel with the state (savestate_ffnx.cpp "ffnx-kept");
+  a state without the record gets new ones on next use. ffnx_guest_scratch starts again after a load (ffnx_ss_loads).
+- Not done: TexturePacker's maps (VRAM regions and image pointers -> textures, host state) still describe the running
+  launch after a load until the game uploads VRAM again (next field or battle).

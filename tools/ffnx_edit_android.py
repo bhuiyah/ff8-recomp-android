@@ -660,7 +660,9 @@ EDITS = [
     ('common.cpp', '// called by the game to retrieve blend mode parameters\n',
      '#ifdef FFNX_ANDROID\n'
      'static struct blend_mode *ffnx_guest_blend_modes()\n{\n'
-     '\tstatic struct blend_mode *copy = [] { auto *p = (struct blend_mode *)guest_calloc(1, sizeof(blend_modes)); memcpy(p, blend_modes, sizeof(blend_modes)); return p; }();\n'
+     '\t// FF8Recomp: kept with save states (ffnx_guest.h): the game keeps this pointer\n'
+     '\tauto *&copy = reinterpret_cast<struct blend_mode *&>(ffnx_kept[FFNX_KEPT_BLEND_MODES]);\n'
+     '\tif (!copy) { copy = (struct blend_mode *)guest_calloc(1, sizeof(blend_modes)); memcpy(copy, blend_modes, sizeof(blend_modes)); }\n'
      '\treturn copy;\n}\n'
      '#define blend_modes ffnx_guest_blend_modes()\n'
      '#endif\n'
@@ -1105,11 +1107,23 @@ EDITS = [
      '#else\n'
      '      delete[] private_texture_set->texturehandle;\n'
      '#endif'),
+    # A save-state load replaces the whole game heap, so nothing FFNx keeps a host pointer to
+    # across frames may live there: the scratch picture every texture is decoded into did, and a
+    # load's own texture uploads then wrote pixels over the restored game (GitHub #20; FF7Recomp
+    # #77). Only FFNx reads it: host memory.
+    ('common.cpp', '\t\t\t\t\tdriver_free(image_data_cache);\n\t\t\t\t}\n\t\t\t\timage_data_cache = (uint32_t*)driver_malloc(image_data_size);\n',
+     '\t\t\t\t\tfree(image_data_cache);   // FF8Recomp: host memory, a save state load replaces the game heap\n\t\t\t\t}\n'
+     '\t\t\t\timage_data_cache = (uint32_t*)malloc(image_data_size);\n'),
     # FFNx's get_keyboard_state replacement hands the game its key array: keep it in guest
     # memory (allocated on first use; the guest heap exists only once the game boots).
     ('input.cpp', 'byte keys[256];\n',
      '#ifdef FFNX_ANDROID\n'
-     'static byte *ffnx_guest_keys() { static byte *k = (byte *)guest_calloc(1, 256); return k; }\n'
+     'static byte *ffnx_guest_keys()   // FF8Recomp: kept with save states (ffnx_guest.h)\n'
+     '{\n'
+     '    auto *&k = reinterpret_cast<byte *&>(ffnx_kept[FFNX_KEPT_KEYS]);\n'
+     '    if (!k) k = (byte *)guest_calloc(1, 256);\n'
+     '    return k;\n'
+     '}\n'
      '#define keys ffnx_guest_keys()\n'
      '#else\n'
      'byte keys[256];\n'
