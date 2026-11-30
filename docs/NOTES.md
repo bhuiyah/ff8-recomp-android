@@ -363,3 +363,21 @@ repository.
   a state without the record gets new ones on next use. ffnx_guest_scratch starts again after a load (ffnx_ss_loads).
 - Not done: TexturePacker's maps (VRAM regions and image pointers -> textures, host state) still describe the running
   launch after a load until the game uploads VRAM again (next field or battle).
+
+## 2026-11-30 FF7Recomp 1.1.64 parity
+- Ported from FF7Recomp 6c86217 / 2e04467 / e71b16d (its #94, #95, #98):
+  - Touch controls (Settings > On-screen controls > Size and layout): an optional analog left stick above the D-pad
+    (GameActivity sends it as the pad's left stick when the real one is centred: nativePad lx/ly, the same path a
+    controller's stick takes), floating sticks with a sized area per side (shown blue while editing), buttons moved and
+    sized one by one ("Put it back in its group"), snap grid Off / Fine / Medium / Coarse. TouchControls,
+    TouchLayoutActivity, PanelButton taken from FF7Recomp with FF8's button names (OK / BACK / CARD / MENU) kept.
+  - Settings > On-screen controls: Vibrate when pressed (System / Always / Off, Haptics.java; also the panels' buttons in
+    CompanionView, PanelButton and the guide tab) and Hide them after Never / 3 / 5 / 10 s.
+  - Mods > Options shows each mod.xml Option's PreviewFile (modinfo value_previews, ff8_launcher_jni nativeModFile);
+    a gold dot beside Mods / Get mods when installed mods have catalog updates; Get mods > Latest (newest ReleaseDate
+    first, the date leading each row; the Junction VIII catalogs give plain yyyy-mm-dd) and Updates (only when > 0).
+- Skipped: hold-confirm auto-fire following Confirm's button (FF7Recomp #98): FF8Recomp has no auto-fire to fix, the
+  setting is behind FF7_CONTROLLER_EXTRAS (false), so boosters.txt never says autofire=on.
+- Skipped: Advanced lighting (FF7Recomp #96) and the GLES IBL cube fix (#92): FFNx has no lighting for FF8 (cfg.cpp
+  forces GAME_LIGHTING_ORIGINAL for ff8; lighting.init / draw, the shadow map and gl_draw_with_lighting are all behind
+  !ff8), so enable_lighting does nothing here and Renderer::drawWithLighting is never reached. Chibi heads (#97): FF7 only.

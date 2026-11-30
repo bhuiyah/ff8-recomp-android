@@ -216,7 +216,7 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback {
             bg.setStroke((int) (2 * dp), 0xFFDCDCF0);
             tab.setBackground(bg);
             tab.setOnClickListener(v -> {
-                v.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+                Haptics.tap(v, android.view.HapticFeedbackConstants.VIRTUAL_KEY);
                 showGuideTab(false);
                 showPanels();
             });
@@ -329,7 +329,7 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback {
     }
 
     // the on-screen pad (TouchControls), added to the real one
-    private int touchButtons, touchLt, touchRt, touchRx, touchRy;
+    private int touchButtons, touchLt, touchRt, touchLx, touchLy, touchRx, touchRy;
     private TouchControls touch;
     /** Launcher setting: 0 auto (one screen and no controller), 1 always, 2 off. */
     private int touchMode;
@@ -717,10 +717,10 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback {
         int[] pad = ButtonMap.apply(buttonMap, padButtons, padLt, padRt);
         int held = pad[0] | hatButtons | touchButtons | testButtons;
         int buttons = panelKey(held);
-        // the on-screen right stick (#62) when the real one is centred
-        boolean real = padRx != 0 || padRy != 0;
+        // the on-screen sticks (#62 right, FF7Recomp #95 left) when the real ones are centred
+        boolean real = padRx != 0 || padRy != 0, realL = padLx != 0 || padLy != 0;
         nativePad(buttons, Math.max(pad[1], touchLt), Math.max(pad[2], touchRt),
-                  padLx, padLy, real ? padRx : touchRx, real ? padRy : touchRy);
+                  realL ? padLx : touchLx, realL ? padLy : touchLy, real ? padRx : touchRx, real ? padRy : touchRy);
         // Select+Start held for a second: leave the game (GitHub #42)
         boolean combo = (held & 0x0030) == 0x0030;
         if (combo != quitHeld) {
@@ -834,7 +834,7 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback {
         if (isFinishing() || (quitDialog != null && quitDialog.isShowing())) return;
         // the dialog takes the keys from here: the game sees everything let go
         padButtons = hatButtons = touchButtons = testButtons = 0;
-        padLt = padRt = touchLt = touchRt = touchRx = touchRy = 0;
+        padLt = padRt = touchLt = touchRt = touchLx = touchLy = touchRx = touchRy = 0;
         sendPad();
         quitDialog = new android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                 .setTitle("Leave the game?")
@@ -875,8 +875,8 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback {
         if (touch == null) return;
         boolean show = touchMode == 1 || (touchMode == 0 && companion == null && companionHost == null && !gamepadConnected());
         setTouchVisible(show);
-        if (!show && (touchButtons != 0 || touchLt != 0 || touchRt != 0 || touchRx != 0 || touchRy != 0)) {
-            touchButtons = touchLt = touchRt = touchRx = touchRy = 0;
+        if (!show && (touchButtons != 0 || touchLt != 0 || touchRt != 0 || touchLx != 0 || touchLy != 0 || touchRx != 0 || touchRy != 0)) {
+            touchButtons = touchLt = touchRt = touchLx = touchLy = touchRx = touchRy = 0;
             sendPad();
         }
     }
@@ -966,21 +966,28 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback {
         });
         gameFrame.addView(new BoosterIcons(this), new android.widget.FrameLayout.LayoutParams(
                 android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT));
+        Haptics.setMode(getIntent().getIntExtra("touch_haptic", Haptics.SYSTEM));   // Vibrate when pressed (FF7Recomp #98)
         touchMode = getIntent().getIntExtra("touch_controls", 0);
         buttonMap = ButtonMap.read(getSharedPreferences("launcher", MODE_PRIVATE));
         nativeStateButtons(ButtonMap.stateBits(getSharedPreferences("launcher", MODE_PRIVATE), false),
                            ButtonMap.stateBits(getSharedPreferences("launcher", MODE_PRIVATE), true));
         if (touchMode != 2) {
-            touch = new TouchControls(this, (buttons, lt, rt, rx, ry) -> {
+            touch = new TouchControls(this, (buttons, lt, rt, lx, ly, rx, ry) -> {
                 touchButtons = buttons;
                 touchLt = lt;
                 touchRt = rt;
+                touchLx = lx;
+                touchLy = ly;
                 touchRx = rx;
                 touchRy = ry;
                 sendPad();
             });
             touch.setExtra(getIntent().getBooleanExtra("touch_extra", false));   // right stick, L3, R3 (#62)
+            touch.setLeftStick(getIntent().getBooleanExtra("touch_lstick", false));   // left stick (FF7Recomp #95)
+            touch.setFloating(getIntent().getBooleanExtra("touch_float", false),     // floating sticks (FF7Recomp #95)
+                    getIntent().getIntExtra("touch_float_l", 100) / 100f, getIntent().getIntExtra("touch_float_r", 100) / 100f);
             touch.setHidden(getIntent().getStringExtra("touch_hidden"));   // Buttons shown (FF7Recomp #88)
+            touch.setAutoHide(getIntent().getIntExtra("touch_autohide", 0));   // fade out after a while (FF7Recomp #98)
             touchLayoutKey = TouchControls.layoutKey(this);
             touch.setLayout(touchLayout());   // size, opacity, positions (#28), this screen's (#66)
         }
