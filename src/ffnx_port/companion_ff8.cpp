@@ -255,12 +255,13 @@ std::string ff8_companion_snapshot() {
     j.reserve(8192);
     char b[512];
     snprintf(b, sizeof b, "{\"ready\":1,\"game\":\"ff8\",\"mode\":\"%s\",\"loc\":\"%s\",\"gil\":%u,\"time\":%u,\"speed2x\":%d,\"cine\":0,"
-             "\"speed\":%d,\"speedx\":\"%g\",\"noenc\":%d,\"bplus\":0,\"disc\":%u,",
+             "\"speed\":%d,\"speedx\":\"%g\",\"noenc\":%d,\"bplus\":0,\"disc\":%u,\"sc\":%u,",
              mode_name(mode), loc, sm->gil, seconds, gamehacks.companionSpeedhackEnabled() ? 1 : 0,
              gamehacks.companionSpeedhackEnabled() ? std::max(2, (int)gamehacks.getCurrentSpeedhack()) : 1,
              gamehacks.companionSpeedhackEnabled() ? gamehacks.getCurrentSpeedhack() : 1.0,   // 1.5x shown as such (#18)
              gamehacks.companionBattlesWanted() ? 0 : 1,
-             (unsigned)*(const uint32_t *)&sm->header.curr_disk + 1);
+             (unsigned)*(const uint32_t *)&sm->header.curr_disk + 1,
+             (unsigned)sm->field.game_moment);   // field var 256, the story's progress: missable warnings (Missables.java)
     j += b;
 
     // the party: up to 3 members (0xFF ends the list)

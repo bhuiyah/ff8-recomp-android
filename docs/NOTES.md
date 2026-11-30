@@ -440,3 +440,17 @@ repository.
   TestControl PROFILES / test_profile / test_setup): a new profile starts with mods off and profile.xml follows it,
   switching back restores profile.xml byte for byte; Get mods has Setups (none yet) and Community ("open soon" until
   setups.json has a server address).
+
+## 2026-11-30 Missable warnings (FF9Recomp 1.0 parity), for 0.3.0
+- companion_ff8.cpp sends "sc": savemap field.game_moment (field var 256, "Main Story quest progress", u16 at savemap
+  0x0E60). Missables.java: stretches {from <= sc < to, place, things}, values from the game's own writes to var 256 in
+  field.fs (a decoder over every JSM script; matches brofar/ff8-memory storyId.md), things from Jegged / rpgsite checked
+  against the scripts' story checks. No bosses named, no reasons, only the current stretch. Kept to well-sourced
+  stretches; the Disc 3 "before the end" stretch starts at 3700 (Ragnarok with Laguna), not at each item's first chance.
+- CompanionView: FF8's Auto tab (not in battle) gets a gold "Can be missed here: N" strip; a tap opens the list (V_MISS);
+  a new stretch opens it once with a flash (companion prefs miss_seen). Settings > Second screen > Missable warnings
+  (launcher pref "missables", read by the panels at start). Test only: TestControl SET miss_test_sc N fakes the value.
+- Anchor gotcha (as FF9 warned): 750 is set when the Garden heads for Balamb, so a save on the Centra plains reads 750;
+  that stretch's heading is "Before you finish in Balamb".
+- Thor: faked 382 -> "Before you leave Deling City" with 2 things, the flash, tap closes/opens; the real value of
+  Slot 1's newest save -> the Balamb stretch (Pandemona not yet drawn: right); the setting off -> no strip.

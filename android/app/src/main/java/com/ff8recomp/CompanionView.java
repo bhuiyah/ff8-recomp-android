@@ -101,6 +101,13 @@ public class CompanionView extends View {
     private static final String[] TABS8 = { "Auto", "Junction", "Magic", "GF", "Items", "Cards" };
     private static final int V_ENEMIES = 0, V_MATERIA = 1, V_MAP = 2, V_ITEMS = 3, V_KEYS = 4, V_EXTRAS = 5;
     private static final int V_JUNCTION = 6, V_MAGIC = 7, V_GF = 8, V_CARDS = 9;
+    /** Missable warnings (Missables.java, as FF9Recomp 1.0): a gold strip on FF8's Auto tab while the story
+     *  is in a stretch with things that can't be done later; a tap opens its list (V_MISS). It opens by
+     *  itself once per stretch. Settings > Screens > Missable warnings turns it off. */
+    private static final int V_MISS = 10;
+    private boolean missOpen, missOn = true;
+    private int missTestSc;   // test only (TestControl SET miss_test_sc): this story value instead of the game's
+    private final RectF missBox = new RectF();
     private boolean ff8() { return "ff8".equals(state.optString("game")); }
     private String[] tabs() { return ff8() ? TABS8 : TABS; }
     private int tab;                                   // 0 Auto, else the view (V_MATERIA..V_EXTRAS)
@@ -108,8 +115,8 @@ public class CompanionView extends View {
     private final RectF[] tabBoxes = new RectF[TABS.length + 1];
     private int pressedTab = -1;
     private final RectF panelBox = new RectF();
-    private final float[] scroll = new float[10];
-    private final float[] contentH = new float[10];
+    private final float[] scroll = new float[11];
+    private final float[] contentH = new float[11];
     private int shownView = V_ITEMS;
     private float dragY0, dragScroll0;
     private boolean dragging, dragMoved;
@@ -184,6 +191,9 @@ public class CompanionView extends View {
         prefs = c.getSharedPreferences("companion", Context.MODE_PRIVATE);
         tab = Math.max(0, Math.min(TABS.length - 1, prefs.getInt("tab", 0)));
         wide = prefs.getBoolean("wide", false);
+        android.content.SharedPreferences lp = c.getSharedPreferences("launcher", Context.MODE_PRIVATE);
+        missOn = lp.getBoolean("missables", true);   // Settings > Screens
+        missTestSc = lp.getInt("miss_test_sc", 0);
         final Context app = c.getApplicationContext();
         new Thread(() -> {
             java.io.File game = new java.io.File(Storage.root(app), "game");
@@ -375,8 +385,23 @@ public class CompanionView extends View {
             if (view != shownView) { shownView = view; }
             float in = 20 * u;
             RectF inner = new RectF(panelBox.left + in, panelBox.top + 12 * u, panelBox.right - in, panelBox.bottom - 12 * u);
+            Missables.Stretch miss = missOn && ff8() && tab == 0 && !battle ? Missables.at(missTestSc > 0 ? missTestSc : state.optInt("sc")) : null;
+            if (miss != null && prefs.getInt("miss_seen", 0) != miss.from) {   // a new stretch: open its list once
+                prefs.edit().putInt("miss_seen", miss.from).apply();
+                missOpen = true;
+                flash = "Can be missed here: see Auto";
+                flashUntil = System.currentTimeMillis() + 3000;
+            }
+            missBox.setEmpty();
+            if (miss != null) {
+                missBox.set(inner.left, inner.top, inner.right, inner.top + 60 * u);
+                drawMissStrip(c, missBox, miss, u);
+                inner.top = missBox.bottom + 10 * u;
+                if (missOpen) view = V_MISS;
+                if (view != shownView) shownView = view;
+            }
             c.save();
-            c.clipRect(panelBox.left + 4 * u, panelBox.top + 4 * u, panelBox.right - 4 * u, panelBox.bottom - 4 * u);
+            c.clipRect(panelBox.left + 4 * u, Math.max(panelBox.top + 4 * u, inner.top - 6 * u), panelBox.right - 4 * u, panelBox.bottom - 4 * u);
             float maxScroll = Math.max(0, contentH[view] - inner.height());
             scroll[view] = Math.max(0, Math.min(maxScroll, scroll[view]));
             float y0 = inner.top - scroll[view];
@@ -393,6 +418,7 @@ public class CompanionView extends View {
             case V_MAGIC: end = drawMagic(c, inner, y0, u); break;
             case V_GF: end = drawGfs(c, inner, y0, u); break;
             case V_CARDS: end = drawCards(c, inner, y0, u); break;
+            case V_MISS: end = drawMissables(c, inner, y0, u, miss); break;
             default: end = drawList(c, inner, y0, u, state.optJSONArray("inv"), true); break;
             }
             contentH[view] = end - y0;
@@ -415,6 +441,53 @@ public class CompanionView extends View {
             c.drawRoundRect(r, 12 * u, 12 * u, fill);
             label(c, flash, W / 2, fy, 36 * u, 0xFFFFE060, Paint.Align.CENTER);
         }
+    }
+
+    /** The Auto tab's gold strip: how many things can be missed in this stretch; ▾ opens the list. */
+    private void drawMissStrip(Canvas c, RectF r, Missables.Stretch m, float u) {
+        fill.setShader(new LinearGradient(r.left, 0, r.right, 0, 0xFF4A3408, 0xFF2A1E05, Shader.TileMode.CLAMP));
+        c.drawRoundRect(r, 10 * u, 10 * u, fill);
+        fill.setShader(null);
+        Paint edge = new Paint(Paint.ANTI_ALIAS_FLAG);
+        edge.setStyle(Paint.Style.STROKE);
+        edge.setStrokeWidth(2 * u);
+        edge.setColor(0xFFD6B050);
+        c.drawRoundRect(r, 10 * u, 10 * u, edge);
+        label(c, "Can be missed here: " + m.things.length, r.left + 18 * u, r.centerY() + 10 * u, 27 * u, GOLD, Paint.Align.LEFT);
+        label(c, missOpen ? "▴" : "▾", r.right - 20 * u, r.centerY() + 11 * u, 32 * u, GOLD, Paint.Align.RIGHT);
+    }
+
+    /** The stretch's list: its heading, then each thing as a wrapped paragraph with a gold bullet. */
+    private float drawMissables(Canvas c, RectF in, float y, float u, Missables.Stretch m) {
+        if (m == null) return y;
+        float size = 26 * u, lh = 36 * u, bullet = 30 * u;
+        label(c, m.heading(), in.left, y + 30 * u, 24 * u, LABEL, Paint.Align.LEFT);
+        y += 52 * u;
+        for (String s : m.things) {
+            fill.setShader(null);
+            fill.setColor(GOLD);
+            c.drawCircle(in.left + 8 * u, y + lh / 2, 5 * u, fill);
+            for (String l : wrapText(s, in.width() - bullet, size)) {
+                label(c, l, in.left + bullet, y + lh / 2 + 9 * u, size, LIGHT, Paint.Align.LEFT);
+                y += lh;
+            }
+            y += 12 * u;
+        }
+        label(c, "Settings > Screens turns these off.", in.left, y + 26 * u, 22 * u, DIM, Paint.Align.LEFT);
+        return y + 40 * u;
+    }
+
+    /** s broken into lines no wider than maxW at the given size. */
+    private List<String> wrapText(String s, float maxW, float size) {
+        List<String> out = new ArrayList<>();
+        StringBuilder cur = new StringBuilder();
+        for (String word : s.split(" ")) {
+            String t = cur.length() == 0 ? word : cur + " " + word;
+            if (cur.length() > 0 && measure(t, size) > maxW) { out.add(cur.toString()); cur.setLength(0); cur.append(word); }
+            else { cur.setLength(0); cur.append(t); }
+        }
+        if (cur.length() > 0) out.add(cur.toString());
+        return out;
     }
 
     private int resolveView(String mode) {
@@ -1253,7 +1326,10 @@ public class CompanionView extends View {
             }
             if (dragging) {
                 dragging = false;
-                if (!dragMoved) {
+                if (!dragMoved && missBox.contains(x, y)) {   // the missables strip: open or close its list
+                    Haptics.tap(CompanionView.this, android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+                    missOpen = !missOpen;
+                } else if (!dragMoved) {
                     for (int i = 0; i < toggleBoxes.size(); i++) {
                         if (toggleBoxes.get(i).contains(x, y)) {
                             Haptics.tap(CompanionView.this, android.view.HapticFeedbackConstants.VIRTUAL_KEY);

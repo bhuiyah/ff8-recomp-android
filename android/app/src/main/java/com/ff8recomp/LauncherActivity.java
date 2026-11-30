@@ -1937,6 +1937,15 @@ public class LauncherActivity extends Activity {
             deckBox.setChecked(prefs.getBoolean("bottom_buttons", true));
             deckBox.setOnCheckedChangeListener((b, on) -> prefs.edit().putBoolean("bottom_buttons", on).apply());
             col.addView(deckBox);
+            // Missable warnings (Missables.java, as FF9Recomp 1.0): read by the panels when the game starts
+            CheckBox missBox = new CheckBox(this);
+            missBox.setText("Missable warnings\nOn the panels' Auto tab: what can only be done in the stretch of the story "
+                    + "you're in, before you move on for good. Only where you are now, so nothing ahead is spoiled");
+            missBox.setTextColor(TEXT);
+            missBox.setTextSize(16);
+            missBox.setChecked(prefs.getBoolean("missables", true));
+            missBox.setOnCheckedChangeListener((b, on) -> prefs.edit().putBoolean("missables", on).commit());
+            col.addView(missBox);
             CheckBox swapBox = new CheckBox(this);
             swapBox.setText("Swap screens\nThe game on the second screen and the panels on the main one. "
                     + "For devices whose main screen is the small one, such as the Ayaneo Pocket DS");
