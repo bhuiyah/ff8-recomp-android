@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "community": "",
+  "community": "https://ff7recomp-community.comm-presets.workers.dev",
   "about": "FF8Recomp's ready-made setups: catalog mods (Junction VIII catalog GUIDs), load order top first. The app reads this file from the repository; edit it to add or change a setup without a release.",
   "setups": []
 }
