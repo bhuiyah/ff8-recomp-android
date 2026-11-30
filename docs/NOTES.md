@@ -381,15 +381,16 @@ repository.
 - Skipped: Advanced lighting (FF7Recomp #96) and the GLES IBL cube fix (#92): FFNx has no lighting for FF8 (cfg.cpp
   forces GAME_LIGHTING_ORIGINAL for ff8; lighting.init / draw, the shadow map and gl_draw_with_lighting are all behind
   !ff8), so enable_lighting does nothing here and Renderer::drawWithLighting is never reached. Chibi heads (#97): FF7 only.
-- Settings table of contents (user request, 2026-11-30): heading() records the Settings page's headings while
-  settingsPage() runs; LauncherActivity.buildSettingsToc lists them under Settings in the left menu (a heading used
-  twice is listed once). A tap scrolls the page to that heading; scrolling highlights the section being read (the last
-  heading passed; the last one at the very end) and the left menu scrolls to keep it in view.
+- Settings as a page of its own (user request, 2026-11-30): the menu says "Settings ›"; opening it swaps the left menu
+  for a window with "‹ Back" (also B / Back: onBackPressed, to the page before) and the page's table of contents.
+  heading() records the headings while settingsPage() runs; buildSettingsToc lists them (a heading used twice is listed
+  once). A tap scrolls the page to that heading; scrolling highlights the section being read (the last heading passed;
+  the last one at the very end) and the list scrolls to keep it in view.
 - Thor, Remastered, 0.2.10 with all of the above: the save-state fix (8+ loads: world map, mid-battle, after a game
   over, a normal save loaded after state loads, restart + resume, into the Garden cockpit field; 60 FPS 4:3 too: load
   mid-battle then the cockpit) with no guest_alloc FATAL and correct textures. A state saved with other graphics
   settings is refused by design (resume then starts the game). Touch: left stick walked Squall into a battle; floating
   area drawn blue; one-by-one moved A alone onto the coarse grid and back; Hide after 3 s hid them and a touch brought
   them back. Mods: option pictures switch with the choice (a test folder mod, removed after); Latest sorts by date.
-  Settings contents: tap and scroll-follow. Not tested: Always vibration (felt), the gold update dot (no installed mod
+  Settings page: arrow, contents tap and scroll-follow, Back entry and B back to the launcher (Mods page). Not tested: Always vibration (felt), the gold update dot (no installed mod
   has an update), floating stick play, Updates category.
