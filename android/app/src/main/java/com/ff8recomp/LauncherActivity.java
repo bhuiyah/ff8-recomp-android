@@ -98,6 +98,12 @@ public class LauncherActivity extends Activity {
     private static DownloadQueue sQueue;
     private Button downloadsButton;
     private Button settingsButton;                 // shows a dot when an FF7Recomp update is out
+    /** Settings' table of contents in the left menu: one entry per heading of the page; the
+     *  section in view is highlighted as the page scrolls, a tap scrolls to its heading. */
+    private LinearLayout settingsToc;
+    private java.util.List<TextView> tocHeadings;  // heading() adds to it while settingsPage() runs
+    private final java.util.List<Button> tocEntries = new java.util.ArrayList<>();
+    private int tocCurrent = -1;
     private String queueSig = "";                            // ids+states the page was built with
     private final java.util.Map<String, LinearLayout> actionSlots = new java.util.HashMap<>();   // Get mods rows
     private final java.util.Map<DownloadQueue.Item, Object[]> progressViews = new java.util.HashMap<>(); // Downloads page
@@ -372,6 +378,9 @@ public class LauncherActivity extends Activity {
         if (ACHIEVEMENTS) menu.addView(menuItem("Achievements", "achievements"));
         settingsButton = menuItem("Settings", "settings");
         menu.addView(settingsButton);
+        settingsToc = column();   // the Settings page's sections, shown under it while it is open
+        settingsToc.setVisibility(View.GONE);
+        menu.addView(settingsToc);
         menu.addView(menuItem("Game files", "game"));
         menu.addView(menuItem("Report a problem", "report"));
         Button quit = menuItem("Quit", null);   // GitHub #42
@@ -517,7 +526,10 @@ public class LauncherActivity extends Activity {
         shownPage = page;
         switch (page) {
             case "downloads": content.addView(downloadsPage()); break;
-            case "settings": content.addView(settingsPage()); break;
+            case "settings":
+                tocHeadings = new java.util.ArrayList<>();
+                content.addView(settingsPage());
+                break;
             case "states": content.addView(statesPage()); break;
             case "achievements": content.addView(achievementsPage()); break;
             case "game": content.addView(gamePage()); break;
@@ -529,9 +541,13 @@ public class LauncherActivity extends Activity {
         theme(content);
         final View refocused = keepFocus == null ? null : restoreFocus(keepFocus);
         scrollY = keepY;
+        final boolean toc = page.equals("settings") && content.getChildCount() > 0 && content.getChildAt(0) instanceof ScrollView;
+        if (toc) buildSettingsToc((ScrollView) content.getChildAt(0));
+        else { settingsToc.setVisibility(View.GONE); settingsToc.removeAllViews(); tocEntries.clear(); }
+        tocHeadings = null;
         if (content.getChildCount() > 0 && content.getChildAt(0) instanceof ScrollView) {
             ScrollView sv = (ScrollView) content.getChildAt(0);
-            sv.setOnScrollChangeListener((v, x, y, ox, oy) -> scrollY = y);
+            sv.setOnScrollChangeListener((v, x, y, ox, oy) -> { scrollY = y; if (toc) markSettingsToc(sv, y); });
             // before the rebuilt page's first frame: a post() ran after it, so the list showed a
             // frame at the top and jumped back (a mod switched on or off, #32)
             if (keepY > 0 || refocused != null && focusOffset != Integer.MIN_VALUE) sv.getViewTreeObserver().addOnPreDrawListener(new android.view.ViewTreeObserver.OnPreDrawListener() {
@@ -3556,7 +3572,68 @@ public class LauncherActivity extends Activity {
         TextView t = text(s, smallScreen ? 18 : 22, TEXT);
         t.setTypeface(Typeface.DEFAULT_BOLD);
         t.setPadding(0, 0, 0, dp(8));
+        if (tocHeadings != null) tocHeadings.add(t);
         return t;
+    }
+
+    /** Fills the Settings table of contents from the headings the page was built with. */
+    private void buildSettingsToc(ScrollView sv) {
+        settingsToc.removeAllViews();
+        tocEntries.clear();
+        tocCurrent = -1;
+        final java.util.List<TextView> heads = tocHeadings == null ? new java.util.ArrayList<>() : tocHeadings;
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        for (final TextView h : heads) {
+            String name = h.getText().toString();
+            if (!seen.add(name)) continue;   // a heading used twice ("Controller") is listed once
+            Button b = new Button(this);
+            b.setText(name);
+            b.setAllCaps(false);
+            b.setTextSize(smallScreen ? 11 : 13);
+            b.setSingleLine(true);
+            b.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            b.setTextColor(DIM);
+            shadow(b);
+            b.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+            b.setBackground(null);
+            b.setPadding(dp(smallScreen ? 22 : 30), 0, dp(4), 0);
+            b.setStateListAnimator(null);
+            b.setFocusable(true);
+            b.setMinHeight(0);
+            b.setMinimumHeight(0);
+            b.setOnClickListener(v -> {
+                int y = topIn(h, sv);
+                if (y != Integer.MIN_VALUE) sv.smoothScrollTo(0, Math.max(0, y - dp(4)));
+            });
+            b.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(smallScreen ? 22 : 26)));
+            b.setTag(h);
+            settingsToc.addView(b);
+            tocEntries.add(b);
+        }
+        theme(settingsToc);
+        settingsToc.setVisibility(tocEntries.isEmpty() ? View.GONE : View.VISIBLE);
+        sv.post(() -> markSettingsToc(sv, sv.getScrollY()));
+    }
+
+    /** Highlights the section whose heading was passed last (the one being read). */
+    private void markSettingsToc(ScrollView sv, int scrollY) {
+        int cur = 0;
+        boolean atEnd = sv.getChildCount() > 0 && scrollY + sv.getHeight() >= sv.getChildAt(0).getHeight() - dp(2);
+        for (int i = 0; i < tocEntries.size(); i++) {
+            int y = topIn((View) tocEntries.get(i).getTag(), sv);
+            if (y != Integer.MIN_VALUE && y <= scrollY + dp(24)) cur = i;
+        }
+        if (atEnd && scrollY > 0) cur = tocEntries.size() - 1;   // the last short section can't reach the top
+        if (tocEntries.isEmpty() || cur == tocCurrent) return;
+        tocCurrent = cur;
+        for (int i = 0; i < tocEntries.size(); i++) {
+            Button b = tocEntries.get(i);
+            b.setTextColor(i == cur ? ACCENT : DIM);
+            b.setTypeface(i == cur ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+        }
+        // the left menu scrolls along when the list is taller than the screen
+        Button c = tocEntries.get(cur);
+        if (c.getHeight() > 0) c.requestRectangleOnScreen(new android.graphics.Rect(0, -dp(8), c.getWidth(), c.getHeight() + dp(8)), false);
     }
 
     private Button button(String label, View.OnClickListener l) {
