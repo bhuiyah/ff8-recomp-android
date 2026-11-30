@@ -262,6 +262,7 @@ extern "C" void ff7_companion_command(int cmd) { g_command = cmd; }
 extern "C" void ff7_companion_battle_tick();                    // companion_render.cpp
 extern "C" void ff7_boosters_frame();                           // boosters.cpp
 extern "C" void ff8_boosters_frame();
+extern "C" void ff8_boosters_speed_button();
 extern "C" void ff7_achievements_frame();                       // achievements.cpp
 extern "C" unsigned ff7_achievements_last(char *title, unsigned size, unsigned *points);
 extern "C" void ff7_boosters_command(int cmd);
@@ -392,7 +393,7 @@ extern "C" void ff7_companion_frame() {
         ff8_boosters_frame();   // EXP from battles (#20)
         // FF8: its own snapshot; the buttons that apply (2x speed, random battles off, save and load state)
         switch (g_command.exchange(0)) {
-        case 1: gamehacks.companionToggleSpeedhack(); break;
+        case 1: ff8_boosters_speed_button(); break;   // 2x on/off, or 1.5x / 2x / 3x (#18, boosters.cpp)
         case 4: gamehacks.companionSetBattles(!gamehacks.companionBattlesWanted()); break;   // FFNx's battle toggle (ff8_opengl.cpp)
         case 2: ff7_savestate_request(0, "current"); break;
         case 3: ff7_savestate_request(1, "current"); break;

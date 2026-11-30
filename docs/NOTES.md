@@ -404,3 +404,19 @@ repository.
   Updates 1 listing SkipIntro with Update (file restored after). 2013: title, Continue into the world map (Garden), save
   state saved and loaded 3 times, then the cockpit field; correct textures, no FATAL. Still not tested: the second
   screen's buttons vibrating (Cocoon was on the bottom screen) and floating-stick play.
+
+## 2026-11-30 Magic from Draw (#21) and a 1.5x Speed button (#18), 0.2.12
+- Draw > Stock: 0x48D554 calls 0x48FD20(attacker slot, target slot, spell id), the game's draw formula
+  (rand 1..32 + (caster byte 0x1D27BCC - target's + 10)/2 - the spell's draw resist (0x1CF4070) + caster byte
+  0x1D27BCF) / 5, minus 1 unless the target's draw list overrides it, 0..9, then adds the spell one at a
+  time through 0x486A10 (battle magic at 0x1CFF082 + char*0x1D0 + slot*5, stops at 100) and shows "received N" from the
+  same byte. boosters.cpp hooks that call (only when draw != 1) and multiplies the answer, capped at 100. 0x48D706
+  (Draw > Cast) uses the same function only as a hit check, so it is left alone; field draw points are other code.
+  Settings > Battles > Magic from Draw 1x/2x/3x/5x/10x, boosters.txt draw=N.
+- Speed button (Settings > Battles): speedsteps=0 2x on/off (as before), 1 1.5x -> 2x -> 3x -> 1x, 2 1.5x on/off.
+  companion.cpp command 1 now goes to ff8_boosters_speed_button (boosters.cpp); the snapshot adds "speedx" ("1.5") for
+  the bottom screen's label and the top-right badge (CompanionView.speedText). FFNx's popup says "Speed: 1.5x" (%g).
+- Thor, Remastered, 0.2.12: Draw x5 on the world map (Esthar plains): Firaga 6 -> 30 twice; Zell's Blizzaga (none
+  before) 30 + 15 + 40 + 30 drawn, then Stock greyed out (the game's "already 100"). Speed button on 1.5x/2x/3x:
+  1 -> 1.5 -> 2 -> 3 -> 1, the panel says "Speed 1.5×" and the top-right badge "1.5×"; on the default (2x on/off)
+  1 -> 2 -> 1. boosters.txt read: "magic from Draw x5, Speed button 1". Not tested: 2013 with these, "1.5x on/off".

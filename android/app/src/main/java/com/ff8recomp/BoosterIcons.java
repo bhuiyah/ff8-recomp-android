@@ -25,6 +25,7 @@ final class BoosterIcons extends View {
     private final RectF r = new RectF();
     private final Path path = new Path();
     private int speed = 1;
+    private String speedLabel = "1";   // "1.5" at 1.5x (#18)
     private boolean noBattles, battlePlus;
     // achievement banner (src/ffnx_port/achievements.cpp): shown for a few seconds per unlock
     private long achSeq = -1, achUntil;
@@ -41,9 +42,10 @@ final class BoosterIcons extends View {
             try {
                 JSONObject s = new JSONObject(CompanionView.snapshot());
                 int sp = Math.max(1, s.optInt("speed", 1));
+                String sl = CompanionView.speedText(s);
                 boolean nb = s.optInt("noenc") == 1, bp = s.optInt("bplus") == 1;
-                if (sp != speed || nb != noBattles || bp != battlePlus) {
-                    speed = sp; noBattles = nb; battlePlus = bp;
+                if (sp != speed || !sl.equals(speedLabel) || nb != noBattles || bp != battlePlus) {
+                    speed = sp; speedLabel = sl; noBattles = nb; battlePlus = bp;
                     invalidate();
                 }
                 long seq = s.optLong("achseq", 0);
@@ -98,7 +100,7 @@ final class BoosterIcons extends View {
         float right = getWidth() - 22 * s;
         if (battlePlus) { badge(c, right - size, top, size, 0xCCB0304A); heartPlus(c, right - size, top, size); right -= size + gap; }
         if (noBattles) { badge(c, right - size, top, size, 0xCC2D5FA8); noEncounter(c, right - size, top, size); right -= size + gap; }
-        if (speed > 1) { badge(c, right - size, top, size, 0xCC2E8A57); speedMark(c, right - size, top, size, speed); }
+        if (speed > 1) { badge(c, right - size, top, size, 0xCC2E8A57); speedMark(c, right - size, top, size, speedLabel); }
         if (System.currentTimeMillis() < achUntil) achievementBanner(c, s);
     }
 
@@ -151,7 +153,7 @@ final class BoosterIcons extends View {
     }
 
     /** ">>" over the multiplier. */
-    private void speedMark(Canvas c, float x, float y, float size, int n) {
+    private void speedMark(Canvas c, float x, float y, float size, String n) {
         ink.setStyle(Paint.Style.STROKE);
         ink.setStrokeWidth(size * 0.08f);
         float cy = y + size * 0.36f, h = size * 0.13f;
@@ -161,7 +163,7 @@ final class BoosterIcons extends View {
             c.drawLine(cx, cy, cx - h, cy + h, ink);
         }
         ink.setStyle(Paint.Style.FILL);
-        ink.setTextSize(size * 0.36f);
+        ink.setTextSize(size * (n.length() > 1 ? 0.28f : 0.36f));   // "1.5×" fits the badge
         c.drawText(n + "×", x + size / 2, y + size * 0.88f, ink);
     }
 

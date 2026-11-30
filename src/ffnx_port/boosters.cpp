@@ -88,6 +88,27 @@ void ff8_exp_hook() {
     std::fprintf(stderr, " -> %u+%u %u+%u %u+%u\n", e[0], e[3], e[1], e[4], e[2], e[5]);
 }
 
+// FF8 (GitHub #21; boosters.txt draw=N): Draw > Stock. 0x48D554 calls 0x48FD20 (attacker slot,
+// target slot, spell id), the number drawn (0-9, the game's formula), then adds the spell one at
+// a time (0x486A10, which stops at 100) and shows "received N". The call is hooked and its answer
+// multiplied, capped at 100, so the message shows what is stocked. Draw > Cast (0x48D706, the
+// same formula as a success check) and field draw points are not changed.
+int g_draw_mult = 1;
+constexpr uint32_t k_ff8_draw_call = 0x48D554, k_ff8_draw_callee = 0x48FD20;
+
+int ff8_draw_hook(int attacker, int target, int spell) {
+    const gfn<int(int, int, int)> callee(k_ff8_draw_callee);
+    const int n = callee(attacker, target, spell);   // what the call did
+    const int m = n <= 0 ? n : (int)scaled((uint32_t)n, g_draw_mult, 100u);
+    std::fprintf(stderr, "[boosters] draw: spell %d, %d x%d = %d\n", spell, n, g_draw_mult, m);
+    return m;
+}
+
+// FF8 (GitHub #18; boosters.txt speedsteps=N): what the second screen panel's Speed button does.
+// 0: 2x on / off (as before); 1: 1.5x, 2x, 3x, then back to 1x;
+// 2: 1.5x on / off.
+int g_ff8_speed_steps = 0;
+
 // The battle's party records (1.02 US): the 0x44-byte ones beside the ATB gauge, and the
 // 0x440-byte character records (HP +0x10, Limit gauge +0x1B).
 constexpr uint32_t k_atb = 0x9A8B14, k_atb_stride = 0x44;
@@ -154,13 +175,27 @@ void ff8_read_defaults() {
     char line[64];
     while (std::fgets(line, sizeof line, f)) {
         char key[32] = "", val[32] = "";
-        if (std::sscanf(line, " %31[^= ] = %31s", key, val) == 2 && !std::strcmp(key, "exp")) {
+        if (std::sscanf(line, " %31[^= ] = %31s", key, val) != 2) continue;
+        if (!std::strcmp(key, "exp")) {
             const int g = std::atoi(val);
             if (g >= 0 && g <= 100) g_exp_mult = g;   // 0: none
+        } else if (!std::strcmp(key, "draw")) {
+            const int g = std::atoi(val);
+            if (g >= 1 && g <= 100) g_draw_mult = g;
+        } else if (!std::strcmp(key, "speedsteps")) {
+            const int g = std::atoi(val);
+            if (g >= 0 && g <= 2) g_ff8_speed_steps = g;
         }
     }
     std::fclose(f);
-    std::fprintf(stderr, "[boosters] FF8: EXP from battles x%d\n", g_exp_mult);
+    std::fprintf(stderr, "[boosters] FF8: EXP from battles x%d, magic from Draw x%d, Speed button %d\n",
+                 g_exp_mult, g_draw_mult, g_ff8_speed_steps);
+    if (g_draw_mult != 1) {
+        const uint8_t *site = reinterpret_cast<const uint8_t *>(static_cast<uintptr_t>(k_ff8_draw_call));
+        int32_t rel; std::memcpy(&rel, site + 1, 4);
+        if (site[0] == 0xE8 && k_ff8_draw_call + 5 + (uint32_t)rel == k_ff8_draw_callee) replace_call(k_ff8_draw_call, &ff8_draw_hook);
+        else std::fprintf(stderr, "[boosters] Draw code at 0x%X changed (a mod?): Draw x%d off\n", k_ff8_draw_call, g_draw_mult);
+    }
     if (g_exp_mult == 1) return;
     for (uint32_t call : k_ff8_exp_calls) {
         const uint8_t *site = reinterpret_cast<const uint8_t *>(static_cast<uintptr_t>(call));
@@ -182,7 +217,17 @@ double base_rate(int mode) {
 void GameHacks::companionSetSpeed(double speed) {
     speedhack_current_speed = speed;
     speedhack_enabled = speed > 1.0;
-    show_popup_msg(TEXTCOLOR_LIGHT_BLUE, "Speed: %.0fx", speed);
+    show_popup_msg(TEXTCOLOR_LIGHT_BLUE, "Speed: %gx", speed);
+}
+
+// FF8's Speed button (companion.cpp command 1), as Settings > Battles > Speed button says (#18).
+extern "C" void ff8_boosters_speed_button() {
+    const double now = gamehacks.companionSpeedhackEnabled() ? gamehacks.getCurrentSpeedhack() : 1.0;
+    double next;
+    if (g_ff8_speed_steps == 1) next = now < 1.25 ? 1.5 : now < 1.75 ? 2.0 : now < 2.5 ? 3.0 : 1.0;
+    else next = now > 1.01 ? 1.0 : g_ff8_speed_steps == 2 ? 1.5 : 2.0;
+    gamehacks.companionSetSpeed(next);
+    std::fprintf(stderr, "[boosters] FF8 speed button (%d): %.2fx -> %.2fx\n", g_ff8_speed_steps, now, next);
 }
 
 void GameHacks::companionSetBattles(bool on) {

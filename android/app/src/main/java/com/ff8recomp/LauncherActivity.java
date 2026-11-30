@@ -1808,6 +1808,13 @@ public class LauncherActivity extends Activity {
             multiplierRow(col, "EXP from battles", "exp", new int[] { 0, 1, 2, 5, 10 });
             col.addView(text("For the party; GFs get their usual EXP. 0×: no EXP, so the party and the enemies "
                     + "(whose levels follow the party's) stay at their level. The results screen shows what is given.", 14, DIM));
+            // #21: Draw > Stock times this (boosters.cpp hooks the game's draw formula)
+            multiplierRow(col, "Magic from Draw", "draw", new int[] { 1, 2, 3, 5, 10 });
+            col.addView(text("Draw > Stock from enemies: the spells you get, up to 100 of a kind. Draw points on the map "
+                    + "and Draw > Cast are as before.", 14, DIM));
+            // #18: what the Speed button (bottom screen, or the button chosen for it) steps through
+            col.addView(choiceRow("Speed button\nWhat the Speed button on the second screen's game panel steps through.",
+                    new String[] { "2× on / off   ", "1.5×, 2×, 3×   ", "1.5× on / off   " }, new int[] { 0, 1, 2 }, "speed_steps", 0));
         }
         col.addView(space(16));
         col.addView(heading("Display"));
@@ -3127,7 +3134,8 @@ public class LauncherActivity extends Activity {
                                   prefs.getInt("perf", 1) != 2, BOOSTERS && prefs.getBoolean("save_anywhere", false),
                                   BOOSTERS ? prefs.getInt("gil", 1) : 1, expSetting(), BOOSTERS ? prefs.getInt("ap", 1) : 1,
                                   FF7_CONTROLLER_EXTRAS && prefs.getBoolean("autofire", false),
-                                  FF7_CONTROLLER_EXTRAS ? prefs.getInt("rumble", 0) : 0);
+                                  FF7_CONTROLLER_EXTRAS ? prefs.getInt("rumble", 0) : 0,
+                                  Math.max(1, Math.min(10, prefs.getInt("draw", 1))), prefs.getInt("speed_steps", 0));   // FF8 #21, #18
             install.writeCompanion("off");   // battle windows stay on the top screen
             // the second screen's panels off (FF8: not yet): landscape, nothing on another display
             final boolean panels = SECOND_SCREEN;

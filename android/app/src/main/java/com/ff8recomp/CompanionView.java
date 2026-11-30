@@ -38,6 +38,12 @@ public class CompanionView extends View {
     /** The game's snapshot (JSON), for the top screen's booster icons (GameActivity). */
     static String snapshot() { return nativeState(); }
     private static native void nativeCommand(int cmd);
+
+    /** The speed for labels: "1.5" or "2" (FF8 #18 sends "speedx"; otherwise the whole number). */
+    static String speedText(JSONObject s) {
+        String x = s.optString("speedx", "");
+        return x.isEmpty() ? String.valueOf(Math.max(1, s.optInt("speed", 1))) : x;
+    }
     private static native void nativeTap(int buttons);
     private static native void nativeSetArea(int top, int bottom);
     private static native void nativeBattleTap(float x, float y);
@@ -994,7 +1000,7 @@ public class CompanionView extends View {
         String[] names = { "Speed", "No battles", "Battle+" };
         int[] cmds = { CMD_SPEED, CMD_BATTLES, CMD_BPLUS };
         boolean[] on = { speed > 1, state.optInt("noenc") == 1, state.optInt("bplus") == 1 };
-        String[] val = { speed > 1 ? speed + "×" : "OFF", on[1] ? "ON" : "OFF", on[2] ? "ON" : "OFF" };
+        String[] val = { speed > 1 ? speedText(state) + "×" : "OFF", on[1] ? "ON" : "OFF", on[2] ? "ON" : "OFF" };
         float gap = 12 * u, bw = (in.width() - 2 * gap) / 3f, bh = 74 * u;
         boolean stack = bw < 250 * u;                   // narrow: one under another
         if (stack) bw = in.width();
@@ -1059,7 +1065,7 @@ public class CompanionView extends View {
                 c.drawRoundRect(b.box, 14 * u, 14 * u, fill);
             }
             String t = (battle && b.pad == PAD_Y) ? "Back" : b.label;
-            if (b.cmd == CMD_SPEED && state.optInt("speed", 1) > 1) t = "Speed " + state.optInt("speed", 1) + "×";
+            if (b.cmd == CMD_SPEED && state.optInt("speed", 1) > 1) t = "Speed " + speedText(state) + "×";
             else if (b.cmd == CMD_BATTLES && state.optInt("noenc") == 1) t = "No battles";
             emoji.setTextSize(30 * u);
             emoji.setColor(WHITE);
