@@ -397,3 +397,10 @@ repository.
 - 0.2.11 (from FF7Recomp 1.1.65): the contents scrolled the left side (sideScroll) along, so Back / B showed the main
   menu scrolled down with the title cut off. refresh() puts sideScroll back at the top when the two windows swap.
   Thor: Settings scrolled to Mod cache, B, menu at the top.
+- Tested later on 0.2.11 (Thor, 2026-11-30): touch_haptic Always vibrates through Vibrator (EFFECT_CLICK, Usage TOUCH,
+  displayId -1 in `dumpsys vibrator_manager`), System through View.performHapticFeedback (displayId 0), Off none; every
+  app's vibrations there read "scale: 0.00", so that is not a muted vibration. The update dot: catalog_installed.json
+  with SkipIntro's version set to 0.1 gave the gold dots on Mods / Get mods, "Mod updates: 1", Update all (1), and
+  Updates 1 listing SkipIntro with Update (file restored after). 2013: title, Continue into the world map (Garden), save
+  state saved and loaded 3 times, then the cockpit field; correct textures, no FATAL. Still not tested: the second
+  screen's buttons vibrating (Cocoon was on the bottom screen) and floating-stick play.
