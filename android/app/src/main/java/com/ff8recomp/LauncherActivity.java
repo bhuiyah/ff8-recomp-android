@@ -102,6 +102,7 @@ public class LauncherActivity extends Activity {
      *  section in view is highlighted as the page scrolls, a tap scrolls to its heading. */
     private LinearLayout settingsToc, settingsSide, mainMenu;
     private Button settingsBack;
+    private ScrollView sideScroll;                 // the left side; back at the top when the windows swap
     private String pageBeforeSettings = "game";   // where Back from Settings goes
     private java.util.List<TextView> tocHeadings;  // heading() adds to it while settingsPage() runs
     private final java.util.List<Button> tocEntries = new java.util.ArrayList<>();
@@ -405,7 +406,7 @@ public class LauncherActivity extends Activity {
         settingsSide.setVisibility(View.GONE);
         side.addView(settingsSide, new LinearLayout.LayoutParams(dp(smallScreen ? 152 : 200), ViewGroup.LayoutParams.WRAP_CONTENT));
         // the menu scrolls when it is taller than the screen
-        ScrollView sideScroll = new ScrollView(this);
+        sideScroll = new ScrollView(this);
         sideScroll.setVerticalScrollBarEnabled(false);
         sideScroll.addView(side);
         root.addView(sideScroll, new LinearLayout.LayoutParams(dp(smallScreen ? 160 : 214), ViewGroup.LayoutParams.MATCH_PARENT));
@@ -576,7 +577,10 @@ public class LauncherActivity extends Activity {
         final boolean toc = page.equals("settings") && content.getChildCount() > 0 && content.getChildAt(0) instanceof ScrollView;
         if (toc) buildSettingsToc((ScrollView) content.getChildAt(0));
         else { settingsToc.removeAllViews(); tocEntries.clear(); }
+        final boolean wasToc = settingsSide.getVisibility() == View.VISIBLE;
         settingsSide.setVisibility(toc ? View.VISIBLE : View.GONE);
+        // the contents scrolled the left side along: the menu came back scrolled down, the title cut off
+        if (wasToc != toc) sideScroll.post(() -> sideScroll.scrollTo(0, 0));
         mainMenu.setVisibility(toc ? View.GONE : View.VISIBLE);
         tocHeadings = null;
         if (content.getChildCount() > 0 && content.getChildAt(0) instanceof ScrollView) {

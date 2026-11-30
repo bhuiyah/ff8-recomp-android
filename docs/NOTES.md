@@ -394,3 +394,6 @@ repository.
   them back. Mods: option pictures switch with the choice (a test folder mod, removed after); Latest sorts by date.
   Settings page: arrow, contents tap and scroll-follow, Back entry and B back to the launcher (Mods page). Not tested: Always vibration (felt), the gold update dot (no installed mod
   has an update), floating stick play, Updates category.
+- 0.2.11 (from FF7Recomp 1.1.65): the contents scrolled the left side (sideScroll) along, so Back / B showed the main
+  menu scrolled down with the title cut off. refresh() puts sideScroll back at the top when the two windows swap.
+  Thor: Settings scrolled to Mod cache, B, menu at the top.
