@@ -500,4 +500,32 @@ FF8_EDITS = [
      '#include "demaster.h"   // FF8Recomp: src/ffnx_port\n'
      'uint32_t load_texture_helper(char* name, uint32_t* width, uint32_t* height, bool useLibPng, bool isSrgb);   // saveload.cpp\n\n'
      '// load modpath texture for tex file, returns true if successful\n'),
+    # ---- 4:3 with battles at full height (GitHub #14): FFNx's widescreen code (battles, the
+    # world map, the swirl and menus get the whole frame; fields keep their bars) run with a
+    # view as wide as the 4:3 frame, so the picture stays 4:3 and only the bars above and below
+    # battles and the world map go. FFNx.toml ff8_fill_height = true with aspect_ratio = 0.
+    ('cfg.h', 'extern bool enable_uncrop;\n',
+     'extern bool enable_uncrop;\nextern bool ff8_fill_height;   // FF8Recomp: 4:3, battles and the world map at full height (#14)\n'),
+    ('cfg.cpp', 'bool enable_uncrop;\n', 'bool enable_uncrop;\nbool ff8_fill_height;   // FF8Recomp (#14)\n'),
+    ('cfg.cpp', '\tenable_uncrop = config["enable_uncrop"].value_or(false);\n',
+     '\tenable_uncrop = config["enable_uncrop"].value_or(false);\n'
+     '\tff8_fill_height = config["ff8_fill_height"].value_or(false);   // FF8Recomp (#14)\n'),
+    ('common.cpp',
+     '\t\twidescreen_enabled = (aspect_ratio == AR_WIDESCREEN_16X9 || aspect_ratio == AR_WIDESCREEN_16X10);\n',
+     '\t\twidescreen_enabled = (aspect_ratio == AR_WIDESCREEN_16X9 || aspect_ratio == AR_WIDESCREEN_16X10);\n'
+     '\t\tif (ff8 && ff8_fill_height && aspect_ratio == AR_ORIGINAL)\n'
+     '\t\t{\n'
+     '\t\t\t// FF8Recomp (#14): the widescreen code with a 4:3 view: battles and the world map fill the height\n'
+     '\t\t\twidescreen_enabled = true;\n'
+     '\t\t\twide_viewport_x = 0;\n'
+     '\t\t\twide_viewport_width = 640;\n'
+     '\t\t\twide_game_width = 640;\n'
+     '\t\t}\n'),
+    ('ff8/widescreen.cpp',
+     '\tff8_externals.menu_viewport[2].scale_x = 2.0;\n\tff8_externals.menu_viewport[2].offset_x = -64.0;\n',
+     '\tif (wide_viewport_width > 640)   // FF8Recomp: not with a 4:3 view (ff8_fill_height, #14)\n'
+     '\t{\n'
+     '\t\tff8_externals.menu_viewport[2].scale_x = 2.0;\n'
+     '\t\tff8_externals.menu_viewport[2].offset_x = -64.0;\n'
+     '\t}\n'),
 ]

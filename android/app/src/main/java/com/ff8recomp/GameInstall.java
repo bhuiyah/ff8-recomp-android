@@ -534,6 +534,7 @@ final class GameInstall {
     /** FFNx's Steam achievement code on (signed in to Steam: SteamLink.java). */
     boolean steamAchievements;
     boolean openGl;             // Settings > Display > Renderer: OpenGL ES instead of Vulkan
+    boolean fillHeight;         // Settings > Display > "4:3, battles at full height" (#14)
     boolean crtFilter;          // Settings > Display > CRT filter (FFNx crt_filter, an FF7Recomp edit)
     boolean analogControls;     // Settings > Controller > Analog stick (FFNx's analogue controls and auto run)
     int resolutionScale;        // Settings > Display > Resolution: 1-4 times the original, 0 automatic
@@ -593,6 +594,8 @@ final class GameInstall {
         // 16:9 (FFNx aspect_ratio 2) also uncrops: the Thor's screen is 16:9 top to bottom.
         toml = set(toml, "aspect_ratio", Integer.toString(aspectRatio));
         toml = set(toml, "enable_uncrop", aspectRatio > 1 ? "true" : "false");
+        // 4:3 with battles and the world map at full height (GitHub #14; tools/ffnx_edit_ff8.py)
+        toml = set(toml, "ff8_fill_height", fillHeight && aspectRatio == 0 ? "true" : "false");
         // FFNx's analogue controls: the left stick walks when tilted a little and runs when tilted
         // all the way; the right stick and L2/R2 move the camera in battles (GitHub #25). Off: as
         // the template or a mod sets them.

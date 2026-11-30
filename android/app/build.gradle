@@ -47,7 +47,7 @@ android {
     // runtime's archives, as jniLibs (executed from the native library folder, so extracted:
     // useLegacyPackaging) and assets/kit.zip.
     sourceSets { main {
-        assets.srcDirs += ["${rootDir}/../build/apk-assets", "${rootDir}/../build/device-kit/assets"]
+        assets.srcDirs += ["${rootDir}/../build/apk-assets", "${rootDir}/../build/device-kit/assets", "${rootDir}/../setups"]   // setups.json: ready-made setups (FF7Recomp 2.0)
         jniLibs.srcDirs += ["${rootDir}/../build/device-kit/jni"]
     } }
     packaging { jniLibs { useLegacyPackaging true } }

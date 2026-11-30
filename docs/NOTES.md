@@ -420,3 +420,23 @@ repository.
   before) 30 + 15 + 40 + 30 drawn, then Stock greyed out (the game's "already 100"). Speed button on 1.5x/2x/3x:
   1 -> 1.5 -> 2 -> 3 -> 1, the panel says "Speed 1.5×" and the top-right badge "1.5×"; on the default (2x on/off)
   1 -> 2 -> 1. boosters.txt read: "magic from Draw x5, Speed button 1". Not tested: 2013 with these, "1.5x on/off".
+
+## 2026-11-30 4:3 with battles at full height (#14); the rest of #20; profiles and setups (FF7Recomp 2.0)
+- Settings > Display > "4:3, battles at full height" (aspect 4): FFNx renders 4:3 (aspect_ratio 0) with
+  ff8_fill_height = true, a new FFNx option (tools/ffnx_edit_ff8.py): FFNx's widescreen code runs with a view as wide as
+  the 4:3 frame (wide_viewport_x 0, width 640, wide_game_width 640), so battles, the world map and the swirl use the whole
+  height (FFNx stretches the battle's 216 lines to 240, as in 16:9) and fields keep their bars. The menu viewport
+  widening (scale_x 2, offset -64) is skipped for a 640 view. GameActivity shows aspect 4 as 4:3.
+- Running tools/ffnx_edit_android.py on the working tree to apply that showed the tree never got several #20 edits: the
+  0.2.10 commit changed existing edits' replacement text (keys, blend modes, movie camera, vram arrays: kept with save
+  states) and added new ones (texture reload copies, texture_packer and mod images, image_data_cache: host memory), but
+  the shipped objects still called guest_malloc (llvm-nm). The re-run nested or doubled the changed ones (blend modes
+  defined twice, the keys block nested; input.cpp's include and `if (0)` doubled because of its mixed line endings);
+  fixed by hand to what a pristine run gives, and input.cpp made CRLF throughout. Don't re-run the applier on the tree.
+- Thor, Remastered, with all of that: world map and battles fill the 4:3 height; save state mid-battle loaded 4 times,
+  then after winning, loaded again from the world map; a state on the world map loaded 3 times, then the menu and the
+  Garden's cockpit field: no FATAL, textures right.
+- Profiles, ready-made setups, community setups (FF7Recomp 2.0 parity; ModLibrary, Setups, Community, setups/setups.json,
+  TestControl PROFILES / test_profile / test_setup): a new profile starts with mods off and profile.xml follows it,
+  switching back restores profile.xml byte for byte; Get mods has Setups (none yet) and Community ("open soon" until
+  setups.json has a server address).

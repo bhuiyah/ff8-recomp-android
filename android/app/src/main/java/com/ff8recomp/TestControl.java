@@ -31,6 +31,13 @@ import java.util.Map;
  *     (use the files in that folder, moving nothing; "" goes back to the app's own folder. GitHub #61)
  *   adb shell am broadcast -a com.ff8recomp.test.SCREEN -n com.ff8recomp/.TestControl --es size 640x480@240
  *     (the launcher as on that screen from its next start; --es size "" turns it off)
+ *   adb shell am broadcast -a com.ff8recomp.test.PROFILES -n com.ff8recomp/.TestControl
+ *     (mod profiles, FF7Recomp 2.0: the active one, each one's mods and what it waits to download,
+ *     the ready-made setups' ids and the community server's address)
+ *   adb shell am start -n com.ff8recomp/.LauncherActivity --es test_profile "NAME"
+ *     (switch to that profile, as Switch... does; a new name starts with every mod off)
+ *   adb shell am start -n com.ff8recomp/.LauncherActivity --es test_setup ID
+ *     (use that ready-made setup, as its Use it does: a new profile, the missing mods queued)
  *
  * SET takes typed extras (--ei / --ez / --es); a string is converted to the setting's type
  * (fps 0 Original, 1 Original fixed, 2 30 FPS battles, 3 60 FPS, 4 120 FPS,
@@ -48,6 +55,9 @@ public class TestControl extends BroadcastReceiver {
     /** SCREEN --es size 640x480@240 (empty: off): the launcher laid out as on that screen, in a
      *  corner of this one, from its next start (a small-screen layout check, GitHub #47). */
     static final String TEST_SCREEN = "test_screen";
+    /** am start ... --es test_profile NAME / --es test_setup ID: switch profile, use a ready-made
+     *  setup (the launcher does it once it is ready: LauncherActivity.testProfiles). */
+    static final String EXTRA_PROFILE = "test_profile", EXTRA_SETUP = "test_setup";
 
     // The launcher's settings and their types (LauncherActivity)
     private static final Map<String, Class<?>> TYPES = new HashMap<>();
@@ -137,6 +147,31 @@ public class TestControl extends BroadcastReceiver {
                 }
                 out.put("report", to.getAbsolutePath());
                 out.put("entries", names);
+                break;
+            }
+            case "PROFILES": {
+                // read only: the files the launcher writes (ModLibrary's profiles, Setups' list)
+                java.io.File files = new GameInstall(ctx).files;
+                ModLibrary lib = new ModLibrary(files);
+                String active = lib.activeProfile();
+                out.put("active", active);
+                org.json.JSONArray ps = new org.json.JSONArray();
+                for (String n : lib.profileNames()) {
+                    JSONObject p = new JSONObject();
+                    p.put("name", n);
+                    p.put("written", lib.profileFile(n).isFile());
+                    org.json.JSONArray ms = new org.json.JSONArray();
+                    for (ModLibrary.Entry e : ModLibrary.readProfile(lib.profileFile(n)))
+                        ms.put((e.enabled ? "on " : "off ") + (e.waiting() ? "waiting " + e.id + " " + e.name : e.path));
+                    p.put("mods", ms);
+                    ps.put(p);
+                }
+                out.put("profiles", ps);
+                Setups st = new Setups(ctx, files);
+                org.json.JSONArray ids = new org.json.JSONArray();
+                for (Setups.Setup x : st.list) ids.put(x.id + " " + x.mods.size());
+                out.put("setups", ids);
+                out.put("community", st.communityUrl);
                 break;
             }
             case "SCREEN": {

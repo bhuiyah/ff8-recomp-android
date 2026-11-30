@@ -396,7 +396,8 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback {
      *  way; its cover screen and an ordinary phone in landscape do not, and get the usual layout. */
     private boolean splitRoom() {
         android.content.res.Configuration c = getResources().getConfiguration();
-        float ratio = getIntent().getIntExtra("aspect", 2) == 0 ? 3f / 4f : 9f / 16f;
+        int ar = getIntent().getIntExtra("aspect", 2);
+        float ratio = ar == 0 || ar == 4 ? 3f / 4f : 9f / 16f;   // 4: 4:3, battles at full height (#14)
         float left = c.screenHeightDp - c.screenWidthDp * ratio;
         boolean room = left >= 200 && left >= c.screenHeightDp * 0.25f;
         Log.i(TAG, "split: window " + c.screenWidthDp + "x" + c.screenHeightDp + " dp, " + Math.round(left)
@@ -954,7 +955,7 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback {
         view.getHolder().addCallback(this);
         // the game, and the game boosters' icons over its top-right corner (BoosterIcons)
         int aspect = getIntent().getIntExtra("aspect", 2);
-        gameFrame = new AspectFrame(this, aspect == 0 ? 3f / 4f : 9f / 16f);
+        gameFrame = new AspectFrame(this, aspect == 0 || aspect == 4 ? 3f / 4f : 9f / 16f);   // 4: 4:3 (#14)
         gameFrame.addView(view);
         // "Stretch to fill" (aspect 3): the game renders 16:9 and Android scales its buffer to
         // the whole screen, so screens wider than 16:9 (phones, 21:9) have no side bars.
