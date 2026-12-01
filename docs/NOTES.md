@@ -543,3 +543,28 @@ repository.
   Rinoa and the Jelleye all reached (8, 4, 7, 1 steps); Squall seen hitting Rinoa; Curaga from the Magic list on
   Rinoa healed her (531 -> 1969). Not tested: a real back attack (none could be forced), the 2013 release.
 - FF7's other 2.0.7 fix (a command tap while the cursor is on Change row/Defend) has no FF8 counterpart.
+
+## 2026-12-01 Lossless.dll without the Vulkan shaders (0.4.6; GitHub #26)
+- A player importing a current Lossless.dll got "this Lossless.dll has no Vulkan shaders". Lossless Scaling's
+  Steam depots, read on the Thor (all Windows, app 993090): public 993091 Lossless.dll 7,521,280 bytes with
+  SPIR-V RCDATA 303-400 (98; framegen.cpp uses 353-400), the same file as the one installed since 0.2.0;
+  branch "beta" Lossless.dll 5,435,904 bytes with RCDATA 101-302 only, no SPIR-V; depot 993092 (realm
+  steamchina, public and lsfg-vk) the same kind without SPIR-V; branch "lsfg-vk" the public Lossless.dll plus
+  lsfg-vk.dll (2,143,232 bytes: 98 SPIR-V at RCDATA 1-98 and one named resource) and README.txt. Branches
+  legacy_3.1, legacy_3.0, ..., legacy_1.6 too. So the beta (likely the next public release) moves the shaders
+  out of Lossless.dll into lsfg-vk.dll, made for lsfg-vk 2: none is byte-equal to the old ones, and they are
+  a new design (16x16 groups, image arrays, bindings 0-23 with a constant buffer at 0), not usable by the
+  lsfg-vk 1 engine here (LSFG_3_1P). lsfg-vk 2's source (git.lsfg-vk.dev) was not reachable.
+- FrameGen.fromSteam tries Steam's public, then lsfg-vk, then legacy_3.1 branch and keeps the first
+  Lossless.dll that has the shaders (SteamFiles.losslessBranch; only Lossless.dll is fetched). Depots of realm
+  steamchina are skipped. FrameGen.check names a picked lsfg-vk.dll (90+ resources at 1-98, none at 101-400)
+  and, for a Lossless.dll without the shaders, says where to get one (this button, or Betas > lsfg-vk on a PC).
+- Also fixed: since 0.4.4 every Steam connection shares SteamLink.Session.CONFIG, and SteamFiles closed its
+  cdn.Client, whose close() shuts down that configuration's OkHttp dispatcher: the next download in the same
+  run failed with "executor rejected" (pressing Get Lossless.dll from Steam twice, or a Repair after it). The
+  cdn.Client is no longer closed. FF7Recomp 2.0.8 has the same shared configuration.
+- Tested on the Thor: TestControl STEAM_DOWNLOAD edition lossless with branches beta,lsfg-vk: beta refused
+  with the new message, lsfg-vk added (same SHA-256 as the installed one), then again in the same run; the
+  launcher's "Get Lossless.dll from Steam again" twice in one run: added both times. Not tested: picking a
+  file (the system picker) with the new messages; frame generation itself (the dll is byte-identical).
+- Still open: lsfg-vk 2's engine, for when no branch has the old Lossless.dll any more.
