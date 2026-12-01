@@ -509,5 +509,6 @@ repository.
 - Hiding the game's windows: only flat 2D draws (rhw 1) below y 316 of 480; FF8 draws the battle ground
   pre-transformed too (rhw near 0), which must stay. FFNx gl.cpp routes FF8 battle 2D draws (ffnx_edit_ff8.py).
   Between turns the windows stay (a Limit's own prompts, such as Duel's, are drawn there).
-- Seen on 0.3.2 as well: after loading a save state taken in battle, menus open undrawn and every turn picks Attack
-  by itself; fresh battles are fine. A save-state bug, not the menu's.
+- Fixed in 0.4.3: a battle state resumed from the launcher had no command menu and every turn took Attack. Not the
+  menu's: quickboot's FF8 resume waited for the field to see the load finish, so after a battle state it kept
+  pressing OK (its logo press) every 1.5 s. See docs/SAVESTATES.md for the crash that came with it.

@@ -98,6 +98,20 @@ Scripts and tests:
   another build loads with a note; one whose layout differs is refused before anything is
   touched.
 
+- **FFNx's functions in game memory** (0.4.3): FFNx hands the game its own functions (callbacks
+  in game structures, the driver table) through thunks (src/ffnx_bridge/guest_abi.h). Each had
+  win32hle's next VA, so the numbers depended on the order they were first used: a battle's on
+  its first battle. A state loaded in another run held the saving run's numbers, which named
+  other functions or none (a battle state resumed after a fresh start stopped at its first
+  attack). Now each also has a VA worked out from its signature and its name in the library's
+  symbol table (src/ffnx_port/shim_ids.cpp, win32hle's fixed range from
+  patches/pcrecomp/0028), the same in every run and build. A state lists the ones it uses, and
+  a load makes any this run has not made yet. The old numbers stay registered, so states made
+  before still load as they did.
+- **FFNx hooks that swap themselves in as the game runs** keep the game's own function in a
+  host variable: the battle effect wrapper (ff8/battle/effect_camera.cpp) and the world map
+  polygon test (ff8/uv_patch.cpp). Those variables are saved with the state too.
+
 ## Not done yet
 
 - No thumbnails or undo.

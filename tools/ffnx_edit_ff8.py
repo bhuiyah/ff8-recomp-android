@@ -555,3 +555,35 @@ FF8_EDITS += [
      'if (!ff8 && vertextype == TLVERTEX && mode == MODE_BATTLE) ffnx_companion_route_2d(vertices, vertexcount);',
      'if (vertextype == TLVERTEX && mode == MODE_BATTLE) ffnx_companion_route_2d(vertices, vertexcount);   // FF8: the touch battle menu hides the windows'),
 ]
+
+# ---- battle save states (0.4.3): two hooks put FFNx's function into a game cell while the game runs and keep the
+# game's own one in a host variable: the battle effect wrapper (effect_camera.cpp) and the world map polygon test
+# (uv_patch.cpp). A save state brings the cell back, not the variable: a battle state loaded after a fresh start
+# called a null function on the first spell or attack effect. src/ffnx_port/savestate_ffnx.cpp saves them with the
+# state through these. Applied by hand.
+FF8_EDITS += [
+    ('ff8/battle/effect_camera.cpp',
+     'void ff8_battle_effect_camera_init()\n{\n',
+     '// FF8Recomp: save states (src/ffnx_port/savestate_ffnx.cpp): the game keeps the wrapper above in place of the\n'
+     '// loaded effect\'s own function, so a state keeps which function and effect that is.\n'
+     'void ff8_battle_effect_camera_ss_get(uint32_t *out) { out[0] = effect_camera_original_init.va(); out[1] = uint32_t(effect_camera_effect_id); }\n'
+     'void ff8_battle_effect_camera_ss_set(const uint32_t *in)\n{\n'
+     '\teffect_camera_original_init = guest::gfn<int(ff8_battle_magic_cast_context *)>::from_va(in[0]);\n'
+     '\teffect_camera_effect_id = int(in[1]);\n}\n\n'
+     'void ff8_battle_effect_camera_init()\n{\n'),
+    ('ff8/uv_patch.cpp',
+     'void uv_patch_init()\n{\n',
+     '// FF8Recomp: save states (src/ffnx_port/savestate_ffnx.cpp): the world map keeps current_polygon_condition in place\n'
+     '// of its own polygon test, so a state keeps that test and whether there was one.\n'
+     'void uv_patch_ss_get(uint32_t *out)\n{\n'
+     '\tout[0] = uint32_t(uintptr_t(current_polygon_condition_old));\n'
+     '\tout[1] = old_dword_2045C90_value ? 1 : 0;\n'
+     '\tout[2] = uint32_t(current_polygon);\n'
+     '\tout[3] = current_block_data_start ? ffnx_va(current_block_data_start) : 0;\n}\n'
+     'void uv_patch_ss_set(const uint32_t *in)\n{\n'
+     '\tcurrent_polygon_condition_old = (void *)uintptr_t(in[0]);\n'
+     '\told_dword_2045C90_value = in[1] != 0;\n'
+     '\tcurrent_polygon = int(in[2]);\n'
+     '\tcurrent_block_data_start = (uint8_t *)uintptr_t(in[3]);\n}\n\n'
+     'void uv_patch_init()\n{\n'),
+]

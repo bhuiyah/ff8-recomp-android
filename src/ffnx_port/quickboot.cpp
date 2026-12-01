@@ -40,6 +40,7 @@ int64_t g_mode_since, g_started, g_last_press, g_last_skip;
 int g_title_presses;
 char g_resume_slot[48] = "current";
 int g_flow = -1;              // the title menu's choice: 0 new game, 1 continue (resume goes through one)
+int64_t g_load_asked;         // FF8 resume: when the state was last asked for
 int64_t now_ms() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
@@ -148,6 +149,11 @@ void quickboot_frame() {
     if (t - g_started > (ff8 ? 120000 : 40000)) { finish("gave up"); return; }   // FF8: its logo comes later
     if (ff7_platform_pad_buttons()) { finish("stopped by a button press"); return; }
 
+    // FF8 resume: done once the state has loaded, whatever it brought back. A battle state is not a
+    // field, so waiting for the field below never saw it: the logo press under `default` went on
+    // pressing OK every 1.5 s, and every turn took Attack by itself.
+    if (g_target == 2 && ff8 && g_load_asked && ff7_savestate_load_result() == 1) { finish("the save state loaded"); return; }
+
     struct game_mode *m = getmode_cached();
     const uint32_t mode = m ? m->driver_mode : ~0u;
     if (mode != g_mode) { g_mode = mode; g_mode_since = t; ff7_platform_pad_inject(0); ffnx_info("quickboot: mode %d\n", (int)mode); }
@@ -195,10 +201,9 @@ void quickboot_frame() {
                 // FF8: the field loop must be back at the depth the state was saved at; just
                 // after the opening movie it is not yet ("host stack differs"). Ask, and ask
                 // again 2 s after a refusal, until it loads (or the time runs out).
-                static int64_t asked;
-                const int r = asked ? ff7_savestate_load_result() : -1;
+                const int r = g_load_asked ? ff7_savestate_load_result() : -1;
                 if (r == 1) finish("in the field, the save state loaded");
-                else if (r == -1 && t - asked > 2000) { ff7_savestate_request(1, g_resume_slot); asked = t; }
+                else if (r == -1 && t - g_load_asked > 2000) { ff7_savestate_request(1, g_resume_slot); g_load_asked = t; }
             } else if (g_target == 2) {                      // resume: a game is running now
                 ff7_savestate_request(1, g_resume_slot);
                 finish("in the field, loading the save state");
