@@ -1265,7 +1265,7 @@ public class CompanionView extends View {
 
     private static native void nativeBattleMenu(int kind, int a, int b);
     private static native void nativeBattleMenuShown();
-    private static final int BM_CMD = 1, BM_LIMIT = 2, BM_LIST = 4, BM_TARGET = 5, BM_BACK = 6,
+    private static final int BM_CMD = 1, BM_LIMIT = 2, BM_LIST = 4, BM_TARGET = 5, BM_BACK = 6, BM_DRAW = 7, BM_STOCK = 8,
             BM_ENEMY = 100, BM_ENEMY_BACK = 101;
     private static final String[] ELEMENTS8 = { "Fire", "Ice", "Thunder", "Earth", "Poison", "Wind", "Water", "Holy" };
     private boolean battleMenuOn = true;
@@ -1285,6 +1285,9 @@ public class CompanionView extends View {
     private int bmEnemy = -1;                // the enemy whose details are open (its slot), or -1
     private float bmScroll, bmScrollMax;     // the open list's scroll (pixels)
     private int bmLastCursor = -1;           // the list cursor last drawn (scroll follows it)
+    private String bmListView = "";          // the list it belongs to
+    private String bmLimitName = "";         // the Limit button's name, and when it was tapped
+    private long bmLimitPicked;
     private String bmPicked = "";            // the spell the cursor was on (shown while targeting)
     private int bmPickedElem;
     private boolean bmDragging, bmDragMoved;
@@ -1505,13 +1508,16 @@ public class CompanionView extends View {
         RectF body = new RectF(area.left, y, area.right, area.bottom);
         bmListBox.setEmpty();
 
+        if (!view.equals("magic") && !view.equals("item") && !view.equals("gf") && !view.equals("draw")) bmListView = "";
         if (bmEnemy >= 0) { drawEnemyDetail(c, body, u, enemyAt(bmEnemy + 3)); bmCovers = !"list".equals(view); return; }
         switch (view) {
         case "cmd": drawCommands(c, body, u, bm, who >= 0 && (ready & (1 << who)) != 0); bmCovers = true; break;
-        case "magic": drawBmList(c, body, u, bm); bmCovers = true; break;
+        case "magic": case "item": case "gf": case "draw": drawBmList(c, body, u, bm, view); bmCovers = true; break;
+        case "stock": drawStock(c, body, u, bm); bmCovers = true; break;
         case "tgt": drawTargets(c, body, u, bm); bmCovers = true; break;
         case "list": backRow(c, body, u, "Choose on the main screen"); break;
-        default: bmCovers = true; break;      // between turns: nothing of the game's to show
+        // between turns: the game's windows stay (a Limit's own prompts, such as Duel's, are drawn there)
+        default: break;
         }
     }
 
@@ -1537,13 +1543,15 @@ public class CompanionView extends View {
             if (o != null && o.optInt("id") != 0 && !o.optString("n").isEmpty()) rest.add(i);
         }
         JSONObject o0 = cmds.optJSONObject(cc);
-        if (o0 != null) { bmPicked = o0.optString("n"); bmPickedElem = 0; }
+        // what targeting will say it is for (the Limit tapped a moment ago keeps its name)
+        if (o0 != null && android.os.SystemClock.uptimeMillis() - bmLimitPicked > 3000) { bmPicked = o0.optString("n"); bmPickedElem = 0; }
         // the first command (Attack, or the Limit when it is ready) across the top
         RectF big = new RectF(body.left + body.width() * 0.08f, y, body.right - body.width() * 0.08f, y + bigH);
         if (limitReady) {
             JSONObject lim = bm.optJSONObject("limit");
             String ln = lim != null ? lim.optString("n") : "";
-            bmButton(c, big, 0xFFC8322F, true, ln.isEmpty() ? "Limit Break" : ln, 52 * u, u, false);
+            bmLimitName = ln.isEmpty() ? "Limit Break" : ln;
+            bmButton(c, big, 0xFFC8322F, true, bmLimitName, 52 * u, u, false);
             bmHits.add(new Hit(big, BM_LIMIT, 0, 0));
         } else if (first != null) {
             bmButton(c, big, cmdColor(first.optString("n")), false, first.optString("n"), 52 * u, u, cc == 0);
@@ -1564,9 +1572,12 @@ public class CompanionView extends View {
         }
     }
 
-    private void drawBmList(Canvas c, RectF body, float u, JSONObject bm) {
+    private void drawBmList(Canvas c, RectF body, float u, JSONObject bm, String view) {
         JSONObject list = bm.optJSONObject("list");
-        float top = backRow(c, body, u, "Magic");
+        boolean draw = view.equals("draw");
+        if (!view.equals(bmListView)) { bmListView = view; bmScroll = 0; bmLastCursor = -1; }   // a new list starts at its top
+        float top = backRow(c, body, u, view.equals("magic") ? "Magic" : view.equals("item") ? "Item" : view.equals("gf") ? "GF"
+                : "Draw: which magic?");
         if (list == null) return;
         JSONArray items = list.optJSONArray("items");
         int cursor = list.optInt("cur");
@@ -1574,35 +1585,43 @@ public class CompanionView extends View {
             JSONObject o = items.optJSONObject(cursor);
             if (o != null) { bmPicked = o.optString("n"); bmPickedElem = o.optInt("e"); }
         }
-        int per = narrow() ? 1 : 2;
-        float gap = 10 * u, rowH = 76 * u, w = (body.width() - gap * (per - 1)) / per;
+        int per = narrow() || draw ? 1 : 2;
+        float gap = 10 * u, rowH = (draw ? 96 : 76) * u, w = (body.width() - gap * (per - 1)) / per;
         bmListBox.set(body.left, top, body.right, body.bottom);
-        int n = items == null ? 0 : items.length(), rows = (n + per - 1) / per;
+        // the entries that exist, in their order (the item list keeps blank places; their index stays the game's)
+        List<Integer> shown = new ArrayList<>();
+        for (int i = 0; items != null && i < items.length(); i++) {
+            JSONObject o = items.optJSONObject(i);
+            if (o != null && !o.optString("n").isEmpty()) shown.add(i);
+        }
+        int n = shown.size(), rows = (n + per - 1) / per;
         float contentH = rows * (rowH + gap);
         bmScrollMax = Math.max(0, contentH - bmListBox.height());
-        if (cursor != bmLastCursor && !bmDragging && cursor >= 0) {   // keep the game's cursor in view
-            float cy = (cursor / per) * (rowH + gap);
+        int at = shown.indexOf(cursor);
+        if (cursor != bmLastCursor && !bmDragging && at >= 0) {       // keep the game's cursor in view
+            float cy = (at / per) * (rowH + gap);
             if (cy < bmScroll) bmScroll = cy;
             if (cy + rowH > bmScroll + bmListBox.height()) bmScroll = cy + rowH - bmListBox.height();
         }
         bmLastCursor = cursor;
         bmScroll = Math.max(0, Math.min(bmScrollMax, bmScroll));
-        if (n == 0) { label(c, "No magic", body.centerX(), top + 60 * u, 30 * u, DIM, Paint.Align.CENTER); return; }
+        if (n == 0) { label(c, "Nothing here", body.centerX(), top + 60 * u, 30 * u, DIM, Paint.Align.CENTER); return; }
         c.save();
         c.clipRect(bmListBox.left - 60 * u, bmListBox.top - 8 * u, bmListBox.right + 8 * u, bmListBox.bottom);
         for (int k = 0; k < n; k++) {
-            JSONObject o = items.optJSONObject(k);
-            if (o == null) continue;
+            int idx = shown.get(k);
+            JSONObject o = items.optJSONObject(idx);
             float x = body.left + (k % per) * (w + gap), ty = top + (k / per) * (rowH + gap) - bmScroll;
             if (ty + rowH < top - 10 * u || ty > body.bottom) continue;
             RectF b = new RectF(x, ty, x + w, ty + rowH);
+            boolean grey = o.optInt("g") == 1;
             fill.setShader(null);
-            fill.setColor(0xFF1D2C78);
+            fill.setColor(grey ? 0xFF1A2040 : view.equals("gf") ? 0xFF4A2F8A : view.equals("item") ? 0xFF6A4A14 : 0xFF1D2C78);
             c.drawRoundRect(b, 12 * u, 12 * u, fill);
             stroke.setColor(0x70FFFFFF);
             stroke.setStrokeWidth(2 * u);
             c.drawRoundRect(b, 12 * u, 12 * u, stroke);
-            String costText = "×" + o.optInt("c");
+            String costText = draw ? "" : view.equals("gf") ? "HP " + grouped(o.optInt("c")) : "×" + o.optInt("c");
             float costW = measure(costText, 24 * u) + 16 * u;
             float nx = b.left + 22 * u;
             List<String> names = elementNames(o.optInt("e"));
@@ -1611,10 +1630,11 @@ public class CompanionView extends View {
                 c.drawCircle(nx + 7 * u, b.centerY(), 7 * u, fill);
                 nx += 24 * u;
             }
-            fitLabel(c, o.optString("n"), nx, b.centerY() + 11 * u, 30 * u, b.right - nx - costW - 16 * u, WHITE, Paint.Align.LEFT);
-            label(c, costText, b.right - 16 * u, b.centerY() + 9 * u, 24 * u, 0xFFFFD24A, Paint.Align.RIGHT);
-            if (k == cursor) bmCursor(c, b, u);
-            if (ty >= top - rowH / 2 && ty + rowH <= body.bottom + rowH / 2) bmHits.add(new Hit(b, BM_LIST, k, 0));
+            if (costText.isEmpty()) costW = 0;
+            fitLabel(c, o.optString("n"), nx, b.centerY() + 11 * u, (draw ? 36 : 30) * u, b.right - nx - costW - 16 * u, grey ? DIM : WHITE, Paint.Align.LEFT);
+            if (!costText.isEmpty()) label(c, costText, b.right - 16 * u, b.centerY() + 9 * u, 24 * u, grey ? DIM : 0xFFFFD24A, Paint.Align.RIGHT);
+            if (idx == cursor) bmCursor(c, b, u);
+            if (ty >= top - rowH / 2 && ty + rowH <= body.bottom + rowH / 2) bmHits.add(new Hit(b, draw ? BM_DRAW : BM_LIST, idx, 0));
         }
         c.restore();
         if (bmScrollMax > 0) {                       // a scroll thumb
@@ -1623,6 +1643,22 @@ public class CompanionView extends View {
             fill.setColor(0x60FFFFFF);
             r.set(body.right + 2 * u, tyy, body.right + 7 * u, tyy + th);
             c.drawRoundRect(r, 3 * u, 3 * u, fill);
+        }
+    }
+
+    /** Draw's last question: keep the spell (Stock) or cast it now (Cast). */
+    private void drawStock(Canvas c, RectF body, float u, JSONObject bm) {
+        String spell = bm.optString("spell");
+        float top = backRow(c, body, u, spell.isEmpty() ? "Draw" : "Draw " + spell);
+        JSONObject list = bm.optJSONObject("list");
+        int cur = list != null ? list.optInt("cur") : 0;
+        float gap = 14 * u, h = Math.min(170 * u, (body.bottom - top - gap) / 2);
+        String[] names = { "Stock", "Cast" };
+        int[] colors = { 0xFF1F7FA8, 0xFF2759C4 };
+        for (int i = 0; i < 2; i++) {
+            RectF b = new RectF(body.left + body.width() * 0.08f, top + i * (h + gap), body.right - body.width() * 0.08f, top + i * (h + gap) + h);
+            bmButton(c, b, colors[i], false, names[i], 46 * u, u, cur == i);
+            bmHits.add(new Hit(b, BM_STOCK, i, 0));
         }
     }
 
@@ -1726,7 +1762,10 @@ public class CompanionView extends View {
             Haptics.tap(CompanionView.this, android.view.HapticFeedbackConstants.VIRTUAL_KEY);
             if (h.kind == BM_ENEMY) bmEnemy = bmEnemy == h.a ? -1 : h.a;
             else if (h.kind == BM_ENEMY_BACK) bmEnemy = -1;
-            else nativeBattleMenu(h.kind, h.a, h.b);
+            else {
+                if (h.kind == BM_LIMIT) { bmPicked = bmLimitName; bmPickedElem = 0; bmLimitPicked = android.os.SystemClock.uptimeMillis(); }
+                nativeBattleMenu(h.kind, h.a, h.b);
+            }
             invalidate();
             return true;
         }

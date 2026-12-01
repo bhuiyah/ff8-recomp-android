@@ -494,21 +494,20 @@ repository.
   a battle state from the field after a restart -> right. World map loaded from elsewhere still shows the plainer
   ground (TexturePacker redirections are not rebuilt).
 
-## Touch battle menu (FF7Recomp 2.0.1/2.0.2 parity; in progress)
+## Touch battle menu (FF7Recomp 2.0.1/2.0.2 parity)
 - battle_menu_ff8.cpp reads the menu and steers the game's own cursor (D-pad steps, measured; OK retried while an
-  attack plays and the game drops presses). Memory (2013 exe): 0x1D76840 s16 the command window's scale (0 closed),
-  0x1D76844 the slot whose menu it is, 0x1D7685B the state (7 commands take input, 0x16 a window of its own has it),
-  0x1D76843 the command row, 0x1D7684A Right held on Attack (Limit), battle records 0x1CFF000 + 0x1D0 * slot (+0x1E
-  4 commands id/flags/target/flags, flags & 4 on the first = Limit ready; +0x2E the Limit; +0x82 32 spells id,count).
-- List window 0x1D768D0: +0 handler (0x4C8820 Magic, 0x4C8540 Item), +0x14 4 while it takes input (9 while its
-  spell is being targeted), +0x1C the absolute cursor (4 rows a page, Left/Right turn pages), +0x20 last index,
-  +0x21 pages. The Magic list is the record's spells in order, empties skipped.
-- Targets: window 0x1D76878 + 0x2C * [0x1D76A78], +0xC u16 the targets the hand is on (bit per slot: 0-2 party,
-  3-7 enemies), +0xE the side it can move in. The window keeps its last values after a choice: choosing is when the
-  game draws its hand (48x32, uv 0.8125,0, rhw 1) above the windows (companion_render.cpp ff8_hand_seen).
+  attack plays and the game drops presses). Its header has the memory map: the menu state 0x1D7685B (7 commands,
+  0x16 a window of its own), the slot 0x1D76844, the command row 0x1D76843, Right-held-on-Attack 0x1D7684A (the
+  Limit: hold Right ~10 frames, then OK with Right still held), battle records 0x1CFF000 + 0x1D0 * slot.
+- Lists share the slot 0x1D768D0: Magic 0x4C8820, Item 0x4C8540 (the battle's item list 0x1D28E78, 32 x 5 bytes,
+  blank places kept), GF 0x4C8250 (junctioned GFs in GF order, savemap HP); Draw puts 0xE (spells at +0x24) then
+  0x17 (Stock/Cast) there. Cursor +0x1C (absolute, 4 a page), +0x14 is 4 while a list takes input, 9 while its
+  choice is targeted.
+- Targets: window 0x1D76878 + 0x2C * [0x1D76A78], +0xC the targets the hand is on (bit per slot: 0-2 party,
+  3-7 enemies). The window keeps its last values: choosing is when the game draws its hand (48x32, uv 0.8125,0,
+  rhw 1) above y 316, or a list waits (+0x14 9). A KO'd member's hand is drawn low, near the windows.
 - Hiding the game's windows: only flat 2D draws (rhw 1) below y 316 of 480; FF8 draws the battle ground
-  pre-transformed too (rhw near 0), which must stay. FFNx gl.cpp now routes FF8 battle 2D draws (ffnx_edit_ff8.py).
-- Seen while testing: after loading a save state taken in battle, menus open undrawn and every turn chooses Attack by
-  itself (fresh battles are fine). Not yet known whether the menu work or 0.3.2 does this.
-- Still to do: the GF, Item and Draw lists (shown on the main screen for now, "Choose on the main screen" below),
-  the Limit tap on the Thor, a spell's target, then remove the peek/trace testing code.
+  pre-transformed too (rhw near 0), which must stay. FFNx gl.cpp routes FF8 battle 2D draws (ffnx_edit_ff8.py).
+  Between turns the windows stay (a Limit's own prompts, such as Duel's, are drawn there).
+- Seen on 0.3.2 as well: after loading a save state taken in battle, menus open undrawn and every turn picks Attack
+  by itself; fresh battles are fine. A save-state bug, not the menu's.

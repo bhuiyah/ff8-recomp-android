@@ -19,21 +19,27 @@
 //   0x1CFF000 + 0x1D0 * slot  the slot's battle record: +0x1E 4 commands of 4 bytes (id, menu
 //                   flags, target info, flags; flags & 4 on the first: the Limit is ready), +0x2E
 //                   the Limit command, +0x82 32 spells of 5 bytes (id, count)
-//   0x1D768D0  the open list window: +0 its handler (0x4C8820 Magic, 0x4C8540 Item), +0x14 4 taking input (9 not:
-//              targeting), +0x1C the cursor (absolute: 4 rows a page, Left/Right turn pages),
-//              +0x20 the last index, +0x21 pages
+//   0x1D768D0  the open list window: +0 its handler (0x4C8820 Magic, 0x4C8540 Item, 0x4C8250 GF),
+//              +0x14 4 taking input (9: its choice is being targeted), +0x1C the cursor (absolute:
+//              4 rows a page, Left/Right turn pages), +0x20 the last index, +0x21 pages. Magic lists
+//              the record's spells in order; Item the battle's item list at 0x1D28E78 (32 x 5
+//              bytes: item, count, flags 0x80 empty); GF the character's junctioned GFs in GF order.
+//              Draw uses the same slot: +0 0xE choosing the spell (+8 cursor, +0xB count, +0x24 the
+//              enemy's spells, 4 bytes each), then 0x17 Stock or Cast (+9 cursor, +0xC the spell).
 //   0x1D76878 + 0x2C * [0x1D76A78]  the target window: +0xC u16 the targets the hand is on (bit
-//              per slot: 0-2 party, 3-7 enemies), +0xE u16 the ones it can move to
+//              per slot: 0-2 party, 3-7 enemies), +0xE u16 the ones it can move to. It keeps its
+//              values after a choice: choosing is when the game draws its hand over the battle
+//              (companion_render.cpp ff8_hand_seen) or a list waits for its target.
 #include <cstdio>
 #include <cstdint>
 #include <cstring>
 #include <string>
-#include <unistd.h>
 #include "common.h"
 #include "globals.h"
 #include "ff8.h"
 #include "ff8/kernel.h"
 #include "ff8/engine.h"
+#include "ff8/save_data.h"
 
 extern "C" void ff7_platform_pad_inject(unsigned short buttons);   // src/android
 
@@ -41,7 +47,11 @@ namespace {
 
 constexpr uint32_t k_open = 0x1D76840, k_slot = 0x1D76844, k_state = 0x1D7685B, k_cmd_cur = 0x1D76843;
 constexpr uint32_t k_rec = 0x1CFF000, k_rec_stride = 0x1D0;
-constexpr uint32_t k_list = 0x1D768D0, k_magic_list = 0x4C8820;
+constexpr uint32_t k_list = 0x1D768D0, k_magic_list = 0x4C8820, k_item_list = 0x4C8540, k_gf_list = 0x4C8250;
+// Draw: the same slot holds a small number while its windows are up (0xE choosing the spell, 0x17 Stock or Cast)
+constexpr uint32_t k_draw_choose = 0x0E, k_draw_stock = 0x17;
+// the battle's item list (5 bytes each: item, count, flags 0x80 empty, ...)
+constexpr uint32_t k_items = 0x1D28E78;
 constexpr uint32_t k_tgt_windows = 0x1D76878, k_tgt_index = 0x1D76A78, k_tgt_stride = 0x2C;
 
 template <class T> T rd(uint32_t a) { T v; std::memcpy(&v, (const void *)(uintptr_t)a, sizeof v); return v; }
@@ -75,6 +85,11 @@ std::string magic_name(unsigned id) {
     if (!kernel() || id == 0 || id >= 57) return "";
     return text(ktext(ff8_kernel_section::magic_text, kernel()->magic[id].offset_spell_name));
 }
+std::string item_name(unsigned id) {
+    const ff8_kernel_vanilla_data *k = kernel();
+    if (!k || id == 0 || id > 32) return "";
+    return text(ktext(ff8_kernel_section::battle_item_text, k->battle_items[id].offset_item_name));
+}
 unsigned magic_element(unsigned id) {
     if (!kernel() || id == 0 || id >= 57) return 0;
     return (unsigned)kernel()->magic[id].element;
@@ -96,7 +111,9 @@ extern "C" int ff8_hand_seen(float *x, float *y);   // companion_render.cpp
 // only while a target is being chosen.
 bool targeting(uint16_t *cur, uint16_t *can) {
     float hx, hy;
-    if (ff8_hand_seen(&hx, &hy) > 4 || hy > 300.0f) return false;
+    // (a list waiting for its target says so itself: +0x14 is 9; a KO'd target's hand sits low, near the windows)
+    const bool list_waits = rd<uint32_t>(k_list) > 0x400000 && rd<uint8_t>(k_list + 0x14) == 9;
+    if (!list_waits && (ff8_hand_seen(&hx, &hy) > 4 || hy > 316.0f)) return false;
     const unsigned idx = rd<uint8_t>(k_tgt_index);
     if (idx > 3) return false;
     const uint32_t w = k_tgt_windows + k_tgt_stride * idx;
@@ -112,7 +129,7 @@ constexpr unsigned short PAD_OK = 0x1000, PAD_CANCEL = 0x2000;   // FF8: A confi
 constexpr int k_hold = 4, k_gap = 7, k_max_steps = 60;           // FF7Recomp's tested steering
 constexpr int k_max_oks = 12;                                     // OK retried for ~4 s of attack animation
 
-enum Goal { G_NONE, G_CMD, G_LIMIT, G_UNUSED3, G_LIST, G_TARGET, G_BACK };
+enum Goal { G_NONE, G_CMD, G_LIMIT, G_UNUSED3, G_LIST, G_TARGET, G_BACK, G_DRAW, G_STOCK };
 struct Steer {
     Goal goal = G_NONE;
     int a = 0;
@@ -125,35 +142,10 @@ struct Steer {
 
 void press(unsigned short b, bool fin) { ff7_platform_pad_inject(b); g.phase = 1; g.timer = k_hold; g.final_press = fin; }
 
-int g_peek_frames;
-uint32_t g_list_seen = 1;
-
-// Testing builds: files/peek_req.txt with a tag dumps 0x1CF0000-0x1D90000 to files/peek_TAG.bin.
-void peek_frame() {
-    if (++g_peek_frames % 10) return;
-    char cwd[512], req[600], out[700];
-    if (!getcwd(cwd, sizeof cwd)) return;
-    std::snprintf(req, sizeof req, "%s/../peek_req.txt", cwd);
-    FILE *f = fopen(req, "rb");
-    if (!f) return;
-    char tag[64] = "";
-    if (!std::fgets(tag, sizeof tag, f)) tag[0] = 0;
-    std::fclose(f);
-    std::remove(req);
-    for (char *p = tag; *p; p++) if (*p == '\n' || *p == '\r' || *p == ' ' || *p == '/') { *p = 0; break; }
-    if (!tag[0]) std::strcpy(tag, "x");
-    std::snprintf(out, sizeof out, "%s/../peek_%s.bin", cwd, tag);
-    FILE *o = fopen(out, "wb");
-    if (!o) return;
-    std::fwrite((const void *)(uintptr_t)0x1CF0000, 1, 0xA0000, o);
-    std::fclose(o);
-    std::fprintf(stderr, "[bm] peek %s written\n", tag);
-}
-
 }  // namespace
 
 // From CompanionView (any thread): kind 1 command (a: row), 2 Limit, 4 list entry (a: index),
-// 5 target (a: slot, 0-2 party, 3-7 enemies), 6 Back.
+// 5 target (a: slot, 0-2 party, 3-7 enemies), 6 Back, 7 Draw's spell (a: row), 8 Stock (0) or Cast (1).
 extern "C" void ff8_bm_tap(int kind, int a, int) {
     Steer s;
     s.goal = (Goal)kind; s.a = a;
@@ -174,17 +166,16 @@ std::string ff8_bm_json() {
     snprintf(b, sizeof b, "\"who\":%d,\"ready\":%u", open ? slot : -1, ready);
     j += b;
     const uint32_t handler = rd<uint32_t>(k_list);
-    if (handler != g_list_seen) {   // which list is which (for the lists the menu does not draw yet)
-        std::fprintf(stderr, "[bm] list window 0x%X (state %d, command row %u)\n", handler, st, rd<uint8_t>(k_cmd_cur));
-        g_list_seen = handler;
-    }
     if (!open) return j + "},";
     const uint32_t rec = k_rec + k_rec_stride * (uint32_t)slot;
     uint16_t tcur = 0, tcan = 0;
     const char *view = "wait";
     if (st == 7) view = "cmd";
     else if (st == 0x16 && targeting(&tcur, &tcan)) view = "tgt";
-    else if (st == 0x16 && list_open()) view = handler == k_magic_list ? "magic" : "list";
+    else if (st == 0x16 && list_open())
+        view = handler == k_magic_list ? "magic" : handler == k_item_list ? "item" : handler == k_gf_list ? "gf" : "list";
+    else if (st == 0x16 && handler == k_draw_choose) view = "draw";
+    else if (st == 0x16 && handler == k_draw_stock) view = "stock";
     snprintf(b, sizeof b, ",\"st\":%d,\"view\":\"%s\",\"cc\":%u,\"cmds\":[", st, view, rd<uint8_t>(k_cmd_cur));
     j += b;
     for (int i = 0; i < 4; i++) {
@@ -200,23 +191,59 @@ std::string ff8_bm_json() {
     j += b;
     esc_append(j, command_name(lim));
     j += "}";
-    if (handler > 0x400000) {   // (between lists the slot holds small numbers)
+    auto entry = [&](bool sep, const std::string &name, unsigned count, unsigned elem, bool grey) {
+        snprintf(b, sizeof b, "%s{\"n\":", sep ? "," : "");
+        j += b;
+        esc_append(j, name);
+        snprintf(b, sizeof b, ",\"c\":%u,\"e\":%u,\"g\":%d}", count, elem, grey ? 1 : 0);
+        j += b;
+    };
+    const std::string v = view;
+    if (v == "magic" || v == "item" || v == "gf") {
         snprintf(b, sizeof b, ",\"list\":{\"cur\":%u,\"last\":%u,\"items\":[", rd<uint8_t>(k_list + 0x1C), rd<uint8_t>(k_list + 0x20));
         j += b;
-        if (handler == k_magic_list) {          // the spells the character holds, in their places
+        if (v == "magic") {                     // the spells the character holds, in their places
             bool first = true;
             for (int i = 0; i < 32; i++) {
                 const uint8_t id = rd<uint8_t>(rec + 0x82 + 5 * i), n = rd<uint8_t>(rec + 0x82 + 5 * i + 1);
                 if (!id) continue;
-                snprintf(b, sizeof b, "%s{\"n\":", first ? "" : ",");
-                j += b;
-                esc_append(j, magic_name(id));
-                snprintf(b, sizeof b, ",\"c\":%u,\"e\":%u}", n, magic_element(id));
-                j += b;
+                entry(!first, magic_name(id), n, magic_element(id), false);
                 first = false;
             }
+        } else if (v == "item") {               // the battle's item list: 32 places, empty ones blank
+            for (int i = 0; i < 32; i++) {
+                const uint32_t e = k_items + 5 * i;
+                const uint8_t id = rd<uint8_t>(e), n = rd<uint8_t>(e + 1);
+                const bool empty = !id || !n || (rd<uint8_t>(e + 2) & 0x80);
+                entry(i > 0, empty ? "" : item_name(id), empty ? 0 : n, 0, empty);
+            }
+        } else if (const savemap_ff8 *sm = ff8_externals.savemap) {   // the GFs junctioned to the character
+            const unsigned id = sm->party[slot];
+            bool first = true;
+            if (id < CHAR_NUM)
+                for (int g8 = 0; g8 < G_FORCE_NUM; g8++) {
+                    if (!(sm->chars[id].gfs & (1u << g8)) || !sm->gfs[g8].exists) continue;
+                    entry(!first, text((const char *)sm->gfs[g8].name, 12), sm->gfs[g8].HPs, 0, sm->gfs[g8].HPs == 0);
+                    first = false;
+                }
         }
         j += "]}";
+    } else if (v == "draw") {                   // what the enemy has to draw (4 bytes each, the spell first)
+        const uint32_t list = rd<uint32_t>(k_list + 0x24);
+        const unsigned n = rd<uint8_t>(k_list + 0xB);
+        snprintf(b, sizeof b, ",\"list\":{\"cur\":%u,\"last\":%u,\"items\":[", rd<uint8_t>(k_list + 8), n ? n - 1 : 0);
+        j += b;
+        for (unsigned i = 0; i < n && i < 8 && list > 0x400000 && list < 0x3000000; i++) {
+            const uint8_t id = rd<uint8_t>(list + 4 * i);
+            entry(i > 0, magic_name(id), 0, magic_element(id), false);
+        }
+        j += "]}";
+    } else if (v == "stock") {
+        snprintf(b, sizeof b, ",\"list\":{\"cur\":%u,\"last\":1,\"items\":[]}", rd<uint8_t>(k_list + 9));
+        j += b;
+        const uint8_t spell = rd<uint8_t>(k_list + 0xC);
+        j += ",\"spell\":";
+        esc_append(j, magic_name(spell));
     }
     if (view[0] == 't') {
         snprintf(b, sizeof b, ",\"tgt\":{\"cur\":%u,\"can\":%u}", tcur, tcan);
@@ -228,24 +255,6 @@ std::string ff8_bm_json() {
 
 // Once per frame on the game thread (companion.cpp): one step toward the tapped goal.
 extern "C" void ff8_bm_tick() {
-    peek_frame();
-    {   // testing: the menu's state as it changes
-        static uint64_t last = ~0ull;
-        static unsigned frame;
-        frame++;
-        struct game_mode *gm = getmode_cached();
-        if (gm && gm->driver_mode == MODE_BATTLE) {
-            const uint64_t now = (uint64_t)rd<uint16_t>(k_open) | (uint64_t)rd<uint16_t>(0x1D76848) << 16 |
-                                 (uint64_t)rd<uint8_t>(k_slot) << 32 | (uint64_t)rd<uint8_t>(0x1D76845) << 40 |
-                                 (uint64_t)rd<uint8_t>(k_state) << 48 | (uint64_t)rd<uint8_t>(0x1D76853) << 56;
-            if (now != last) {
-                std::fprintf(stderr, "[bm] f%u open %04x list %04x who %u last %02x st %u next %u\n", frame, (unsigned)(now & 0xFFFF),
-                             (unsigned)(now >> 16 & 0xFFFF), (unsigned)(now >> 32 & 0xFF), (unsigned)(now >> 40 & 0xFF),
-                             (unsigned)(now >> 48 & 0xFF), (unsigned)(now >> 56));
-                last = now;
-            }
-        }
-    }
     Steer &s = g;
     if (s.goal == G_NONE) return;
     if (s.phase == 1) {                       // holding a button
@@ -294,6 +303,16 @@ extern "C" void ff8_bm_tick() {
         if (cur > s.a) { press(PAD_UP, false); return; }
         if (++s.oks > k_max_oks) { s.goal = G_NONE; return; }
         press(PAD_OK, false);     // again while the list stays (a dropped press)
+        return;
+    }
+    case G_DRAW: case G_STOCK: {               // Draw's spell (cursor +8), then Stock or Cast (+9)
+        const uint32_t want_state = s.goal == G_DRAW ? k_draw_choose : k_draw_stock;
+        if (st != 0x16 || rd<uint32_t>(k_list) != want_state) { s.goal = G_NONE; return; }
+        const int cur = rd<uint8_t>(k_list + (s.goal == G_DRAW ? 8 : 9));
+        if (cur < s.a) { press(PAD_DOWN, false); return; }
+        if (cur > s.a) { press(PAD_UP, false); return; }
+        if (++s.oks > k_max_oks) { s.goal = G_NONE; return; }
+        press(PAD_OK, false);     // again while the window stays (a dropped press)
         return;
     }
     case G_TARGET: {
