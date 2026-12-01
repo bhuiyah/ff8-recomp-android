@@ -136,6 +136,9 @@ struct Steer {
     int phase = 0, timer = 0, steps = 0;
     bool final_press = false;
     int dir = 0, same = 0, last = -1;   // targets: the direction being tried, presses that changed nothing
+    int fails = 0;                      // targets: directions given up since the hand last reached a new place
+    uint16_t seen[16] = {};             // targets: where the hand has been
+    int nseen = 0;
     int held = 0;                       // the Limit: frames Right has been held
     int oks = 0;                        // OK presses so far (the game drops presses while an attack plays)
 } g;
@@ -316,20 +319,37 @@ extern "C" void ff8_bm_tick() {
         return;
     }
     case G_TARGET: {
-        // The hand moves by where the actors stand, and the game ignores presses while an attack
-        // plays. So every step is measured: a direction that changes nothing twice is given up for
-        // the next one (Down, Up, Right, Left).
+        // The hand moves by where the actors stand (a back attack turns the sides around), and the
+        // game ignores presses while an attack plays. So nothing is assumed and every step is
+        // measured: a direction is kept while it takes the hand somewhere new, and given up for the
+        // next one (Down, Up, Right, Left, round again) when it changes nothing twice or brings the
+        // hand back where it has been (a list that wraps, or Right/Left bouncing between the sides).
         uint16_t cur, can;
         if (st != 0x16 || !targeting(&cur, &can)) { s.goal = G_NONE; return; }
         if (cur & (1u << s.a)) {  // again while still choosing (a dropped press)
+            if (s.oks == 0) std::fprintf(stderr, "[bm] target %d reached after %d steps\n", s.a, s.steps);
             if (++s.oks > k_max_oks) { s.goal = G_NONE; return; }
             press(PAD_OK, false);
             return;
         }
         static const unsigned short dirs[] = { PAD_DOWN, PAD_UP, PAD_RIGHT, PAD_LEFT };
-        if (cur == s.last) {
-            if (++s.same > 1) { s.same = 0; if (++s.dir > 3) { s.goal = G_NONE; return; } }
-        } else s.same = 0;
+        bool been = false;
+        for (int i = 0; i < s.nseen; i++) been |= s.seen[i] == cur;
+        bool give_up = false;
+        if (s.last < 0) ;                                    // the first press
+        else if (cur == s.last) give_up = ++s.same > 1;      // nothing changed (twice: a press may be dropped)
+        else if (been) give_up = true;                       // back where it has been
+        else s.same = 0, s.fails = 0;                        // somewhere new: keep going
+        if (!been && s.nseen < 16) s.seen[s.nseen++] = cur;
+        if (give_up) {
+            s.same = 0;
+            s.dir = (s.dir + 1) & 3;
+            if (++s.fails > 7) {                             // every direction, twice, found nothing new
+                std::fprintf(stderr, "[bm] target %d not reached (the hand is on 0x%X)\n", s.a, cur);
+                s.goal = G_NONE;
+                return;
+            }
+        }
         s.last = cur;
         press(dirs[s.dir], false);
         return;
