@@ -20,7 +20,8 @@
 #include <cctype>
 
 extern "C" void ff7_ss_location(char *out, unsigned n, uint32_t *play_seconds);   // savestate_ffnx.cpp
-char *ff8_get_card_name(int32_t card_id);                                          // FFNx exe_data.cpp
+char *ff8_get_card_name(int32_t card_id);
+std::string ff8_bm_json();                                                         // battle_menu_ff8.cpp                                          // FFNx exe_data.cpp
 
 namespace {
 
@@ -412,6 +413,8 @@ std::string ff8_companion_snapshot() {
             first = false;
         }
     }
-    j += "],\"layout\":[]}";
+    j += "],";
+    j += ff8_bm_json();   // the touch battle menu (battle_menu_ff8.cpp)
+    j += "\"layout\":[]}";
     return j;
 }

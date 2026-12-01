@@ -493,3 +493,21 @@ repository.
 - Thor: bgsido_7 state from the world map and from the title -> as saved; a world-map state from the field -> right;
   a battle state from the field after a restart -> right. World map loaded from elsewhere still shows the plainer
   ground (TexturePacker redirections are not rebuilt).
+
+## Touch battle menu (FF7Recomp 2.0.1/2.0.2 parity)
+- battle_menu_ff8.cpp reads the menu and steers the game's own cursor (D-pad steps, measured; OK retried while an
+  attack plays and the game drops presses). Its header has the memory map: the menu state 0x1D7685B (7 commands,
+  0x16 a window of its own), the slot 0x1D76844, the command row 0x1D76843, Right-held-on-Attack 0x1D7684A (the
+  Limit: hold Right ~10 frames, then OK with Right still held), battle records 0x1CFF000 + 0x1D0 * slot.
+- Lists share the slot 0x1D768D0: Magic 0x4C8820, Item 0x4C8540 (the battle's item list 0x1D28E78, 32 x 5 bytes,
+  blank places kept), GF 0x4C8250 (junctioned GFs in GF order, savemap HP); Draw puts 0xE (spells at +0x24) then
+  0x17 (Stock/Cast) there. Cursor +0x1C (absolute, 4 a page), +0x14 is 4 while a list takes input, 9 while its
+  choice is targeted.
+- Targets: window 0x1D76878 + 0x2C * [0x1D76A78], +0xC the targets the hand is on (bit per slot: 0-2 party,
+  3-7 enemies). The window keeps its last values: choosing is when the game draws its hand (48x32, uv 0.8125,0,
+  rhw 1) above y 316, or a list waits (+0x14 9). A KO'd member's hand is drawn low, near the windows.
+- Hiding the game's windows: only flat 2D draws (rhw 1) below y 316 of 480; FF8 draws the battle ground
+  pre-transformed too (rhw near 0), which must stay. FFNx gl.cpp routes FF8 battle 2D draws (ffnx_edit_ff8.py).
+  Between turns the windows stay (a Limit's own prompts, such as Duel's, are drawn there).
+- Seen on 0.3.2 as well: after loading a save state taken in battle, menus open undrawn and every turn picks Attack
+  by itself; fresh battles are fine. A save-state bug, not the menu's.
