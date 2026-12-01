@@ -85,6 +85,7 @@ final class SteamLink {
         state = new File(dir, "state.txt");
         pending = new File(dir, "pending.txt");
         sending = new File(dir, "pending.sending");
+        SteamLog.start(new File(dir, "steam.log"));
     }
 
     SharedPreferences prefs() { return prefs; }
@@ -139,8 +140,15 @@ final class SteamLink {
         // WebSocket only: JavaSteam's TCP connection encrypts with BouncyCastle, which the APK
         // does not carry; when Steam's server list offered TCP, the app closed with
         // ClassNotFoundException BouncyCastleProvider (a report on GitHub #49).
-        final SteamClient client = new SteamClient(in.dragonbra.javasteam.steam.steamclient.configuration.SteamConfiguration
-                .create(b -> b.withProtocolTypes(in.dragonbra.javasteam.networking.steam3.ProtocolTypes.WEB_SOCKET)));
+        // One configuration for every connection, so a server that failed is not picked again.
+        static final in.dragonbra.javasteam.steam.steamclient.configuration.SteamConfiguration CONFIG =
+                in.dragonbra.javasteam.steam.steamclient.configuration.SteamConfiguration
+                        .create(b -> b.withProtocolTypes(in.dragonbra.javasteam.networking.steam3.ProtocolTypes.WEB_SOCKET));
+        // On some networks the first Steam servers all drop us (FF7Recomp GitHub #100/#102/#104):
+        // try up to TRIES servers, within BUDGET_MS.
+        static final int TRIES = 8;
+        static final long BUDGET_MS = 90_000, CONNECT_MS = 20_000;
+        final SteamClient client = new SteamClient(CONFIG);
         final CallbackManager mgr = new CallbackManager(client);
         final SteamUser user = client.getHandler(SteamUser.class);
         final CompletableFuture<Boolean> connected = new CompletableFuture<>();
@@ -153,7 +161,9 @@ final class SteamLink {
         Session() {
             mgr.subscribe(ConnectedCallback.class, cb -> connected.complete(true));
             mgr.subscribe(DisconnectedCallback.class, cb -> {
-                IOException e = new IOException("disconnected from Steam");
+                String why = SteamLog.lastError();
+                IOException e = new IOException(why == null ? "disconnected from Steam"
+                        : "disconnected from Steam (" + why + ")");
                 connected.completeExceptionally(e);
                 loggedOn.completeExceptionally(e);
             });
@@ -161,11 +171,54 @@ final class SteamLink {
             Thread pump = new Thread(() -> { while (running) mgr.runWaitCallbacks(250L); }, "steam-callbacks");
             pump.setDaemon(true);
             pump.start();
+            SteamLog.clearError();
             client.connect();
         }
 
         void awaitConnected() throws Exception {
-            connected.get(30, TimeUnit.SECONDS);
+            connected.get(CONNECT_MS, TimeUnit.MILLISECONDS);
+            SteamLog.line("connected to " + endpoint());
+        }
+
+        String endpoint() {
+            try {
+                java.net.InetSocketAddress ep = client.getCurrentEndpoint();
+                return ep == null ? "?" : ep.getHostString() + ":" + ep.getPort();
+            } catch (Throwable t) { return "?"; }
+        }
+
+        /** This connection failed: close it, and make sure its server is not picked again. */
+        void fail(Throwable e, int attempt) {
+            Log.w(TAG, "Steam connection attempt " + attempt + " failed: " + message(e));
+            SteamLog.line("attempt " + attempt + " to " + endpoint() + " failed: " + SteamLog.describe(e));
+            try {
+                java.net.InetSocketAddress ep = client.getCurrentEndpoint();
+                if (ep != null) CONFIG.getServerList().tryMark(ep,
+                        in.dragonbra.javasteam.networking.steam3.ProtocolTypes.WEB_SOCKET,
+                        in.dragonbra.javasteam.steam.discovery.ServerQuality.BAD);
+            } catch (Throwable ignored) {}
+            close();
+        }
+
+        /** A connected session, trying up to TRIES Steam servers. */
+        static Session connect() throws Exception {
+            SteamLog.clearError();
+            long t0 = System.currentTimeMillis();
+            for (int attempt = 1; ; attempt++) {
+                Session s = new Session();
+                try {
+                    s.awaitConnected();
+                    return s;
+                } catch (Exception e) {
+                    s.fail(e, attempt);
+                    if (!retry(attempt, t0)) throw e;
+                }
+            }
+        }
+
+        /** Another server after this failed attempt? */
+        static boolean retry(int attempt, long t0) {
+            return attempt < TRIES && System.currentTimeMillis() - t0 < BUDGET_MS;
         }
 
         void logOn(String account, String refreshToken) throws Exception {
@@ -199,12 +252,33 @@ final class SteamLink {
      */
     void signInQr(QrListener l, Future<?>[] cancel) {
         String err = null;
-        try (Session s = new Session()) {
-            s.awaitConnected();
-            AuthSessionDetails d = new AuthSessionDetails();
-            d.deviceFriendlyName = "FF8Recomp";
-            d.persistentSession = true;               // a token that stays valid for later sign-ins
-            QrAuthSession qs = new SteamAuthentication(s.client).beginAuthSessionViaQR(d).get(30, TimeUnit.SECONDS);
+        Session s0 = null;
+        QrAuthSession qs0 = null;
+        AuthSessionDetails d = new AuthSessionDetails();
+        d.deviceFriendlyName = "FF8Recomp";
+        d.persistentSession = true;                   // a token that stays valid for later sign-ins
+        // A server can drop the connection before the QR code arrives (a blank panel, then
+        // "disconnected from Steam"): try the next server.
+        SteamLog.line("QR sign-in started");
+        SteamLog.clearError();
+        long t0 = System.currentTimeMillis();
+        for (int attempt = 1; qs0 == null; attempt++) {
+            Session t = new Session();
+            try {
+                t.awaitConnected();
+                qs0 = new SteamAuthentication(t.client).beginAuthSessionViaQR(d).get(30, TimeUnit.SECONDS);
+                s0 = t;
+            } catch (Throwable e) {
+                t.fail(e, attempt);
+                if (!Session.retry(attempt, t0)) {
+                    Log.e(TAG, "sign-in failed", e);
+                    l.done(message(e));
+                    return;
+                }
+            }
+        }
+        final QrAuthSession qs = qs0;
+        try (Session s = s0) {
             qs.setChallengeUrlChanged(new IChallengeUrlChanged() {
                 @Override public void onChanged(QrAuthSession q) { l.qr(q.getChallengeUrl()); }
             });
@@ -242,8 +316,7 @@ final class SteamLink {
     List<String> sync() throws Exception {
         synchronized (LOCK) {
             if (!signedIn()) throw new IOException("not signed in to Steam");
-            try (Session s = new Session()) {
-                s.awaitConnected();
+            try (Session s = Session.connect()) {
                 try {
                     s.logOn(account(), prefs.getString("token", ""));
                 } catch (TokenRejected e) {
@@ -259,9 +332,8 @@ final class SteamLink {
      *  Throws TokenRejected (and forgets the sign-in) when Steam wants a new sign-in. */
     Session open() throws Exception {
         if (!signedIn()) throw new IOException("not signed in to Steam");
-        Session s = new Session();
+        Session s = Session.connect();
         try {
-            s.awaitConnected();
             try {
                 s.logOn(account(), prefs.getString("token", ""));
             } catch (TokenRejected e) {

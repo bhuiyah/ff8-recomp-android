@@ -512,3 +512,19 @@ repository.
 - Fixed in 0.4.3: a battle state resumed from the launcher had no command menu and every turn took Attack. Not the
   menu's: quickboot's FF8 resume waited for the field to see the load finish, so after a battle state it kept
   pressing OK (its logo press) every 1.5 s. See docs/SAVESTATES.md for the crash that came with it.
+
+## 2026-12-01 Steam connections fixed (0.4.4; FF7Recomp 2.0.8 parity)
+- Every Steam connection failed from 0.3.0 to 0.4.3 (sign-in, Sync achievements, Download/Repair from Steam,
+  Lossless.dll from Steam), shown only as "disconnected from Steam". Cause: 0.3.0's network security config
+  added a loopback `<domain-config>` (cleartext to a community server through adb reverse). With any
+  domain-config, Android's trust manager refuses the 2-argument checkServerTrusted that JavaSteam's WebSocket
+  client (Ktor CIO) calls: CertificateException "Domain specific configurations require that hostname aware
+  checkServerTrusted(X509Certificate[], String, String) is used". Found and reproduced by FF7Recomp; reproduced
+  on the Thor with FF8 too (that config: 8 of 8 attempts fail with it; without it: connected, signed in, stats
+  read). The domain-config is gone: a community server for testing has to be HTTPS.
+- Also from FF7 2.0.8: files/steam/steam.log (SteamLog.java: JavaSteam's connection-level log lines, no
+  message contents or tokens) goes into problem reports; the error message names the real cause; FF8 never had
+  FF7's retry on another server, and now tries up to 8 servers within 90 s (sign-in, sync, open()).
+- Not in 0.4.4: the touch menu's target picker change (branch pending/target-steer: a direction that brings the
+  hand back where it has been is given up, for back attacks; FF7 2.0.7 parity). Tested Attack across to a party
+  member once; a second test was inconclusive and the Thor was taken back before it could be redone.
