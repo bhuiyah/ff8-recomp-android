@@ -46,6 +46,10 @@ extern uint32_t num_sorted_deferred;
 extern "C" uint32_t universal_buttons_ss_count();          // ff7/universal_buttons.cpp
 extern "C" void universal_buttons_ss_get(uint32_t *out);
 extern "C" void universal_buttons_ss_set(const uint32_t *in);
+void ff8_battle_effect_camera_ss_get(uint32_t *out);        // ff8/battle/effect_camera.cpp
+void ff8_battle_effect_camera_ss_set(const uint32_t *in);
+void uv_patch_ss_get(uint32_t *out);                         // ff8/uv_patch.cpp
+void uv_patch_ss_set(const uint32_t *in);
 
 namespace {
 std::set<uint32_t> g_sets;                 // live texture sets (guest addresses)
@@ -344,9 +348,36 @@ void kept_after_load(void *) {
 }
 const ff7_savestate_hook g_kept_hook = { "ffnx-kept", nullptr, kept_save, nullptr, kept_restore, kept_after_load };
 
+// ---- FFNx hooks that swap themselves into a game cell as the game runs and keep the game's own
+// function in a host variable: the battle effect wrapper (ff8/battle/effect_camera.cpp) and the world
+// map polygon test (ff8/uv_patch.cpp). The cell comes back with the state; the variable has to as
+// well, or a battle state loaded after a fresh start called a null function on its first effect.
+constexpr size_t kHookWords = 6;
+uint32_t g_hookv[kHookWords];
+bool g_hookv_have;
+int hookv_save(void *, ff7_ss_writer put, void *buf) {
+    if (!ff8) return 0;
+    uint32_t v[kHookWords] = {};
+    ff8_battle_effect_camera_ss_get(v);
+    uv_patch_ss_get(v + 2);
+    return put(buf, v, sizeof v);
+}
+void hookv_restore(void *, const void *data, size_t n) {
+    g_hookv_have = n == sizeof g_hookv;
+    if (g_hookv_have) std::memcpy(g_hookv, data, n);
+}
+void hookv_after_load(void *) {
+    if (ff8 && g_hookv_have) {
+        ff8_battle_effect_camera_ss_set(g_hookv);
+        uv_patch_ss_set(g_hookv + 2);
+    }
+    g_hookv_have = false;
+}
+const ff7_savestate_hook g_hookv_hook = { "ffnx-hook-vars", nullptr, hookv_save, nullptr, hookv_restore, hookv_after_load };
+
 struct Register {
     Register() { ff7_savestate_register(&g_packer_hook); ff7_savestate_register(&g_divisors_hook); ff7_savestate_register(&g_viewport_hook); ff7_savestate_register(&g_hook); ff7_savestate_register(&g_scene_hook); ff7_savestate_register(&g_prompts_hook);
-                 ff7_savestate_register(&g_deferred_hook); ff7_savestate_register(&g_kept_hook); }
+                 ff7_savestate_register(&g_deferred_hook); ff7_savestate_register(&g_kept_hook); ff7_savestate_register(&g_hookv_hook); }
 } g_register;
 
 }  // namespace
