@@ -1929,7 +1929,7 @@ public class LauncherActivity extends Activity {
             second.setOnCheckedChangeListener((b, on) -> prefs.edit().putBoolean("bottom_screen", on).apply());
             col.addView(second);
             CheckBox deckBox = new CheckBox(this);
-            deckBox.setText("Second screen buttons\nMenu, Save, Load, Speed, Battles and Battle+ along the bottom of the panels, "
+            deckBox.setText("Second screen buttons\nMenu, Save, Load, Speed and Battles along the bottom of the panels, "
                     + "also where they are on the only screen. "
                     + "Off: the panels fill the screen and the controller does everything");
             deckBox.setTextColor(TEXT);
