@@ -109,11 +109,14 @@ extern "C" int ff8_hand_seen(float *x, float *y);   // companion_render.cpp
 // the target window, if it is choosing: its current and possible targets. The window keeps its
 // last targets after the choice, so the hand decides: drawn over the battle (above the windows)
 // only while a target is being chosen.
-bool targeting(uint16_t *cur, uint16_t *can) {
+// `steering`: a target is being chosen already (the picker started on one), so the window decides: the
+// hand the game draws over the party side is not the one recognised here (seen 2026-12-01: Attack ->
+// a party member, the hand moved to the party and was no longer found).
+bool targeting(uint16_t *cur, uint16_t *can, bool steering = false) {
     float hx, hy;
     // (a list waiting for its target says so itself: +0x14 is 9; a KO'd target's hand sits low, near the windows)
     const bool list_waits = rd<uint32_t>(k_list) > 0x400000 && rd<uint8_t>(k_list + 0x14) == 9;
-    if (!list_waits && (ff8_hand_seen(&hx, &hy) > 4 || hy > 316.0f)) return false;
+    if (!steering && !list_waits && (ff8_hand_seen(&hx, &hy) > 4 || hy > 316.0f)) return false;
     const unsigned idx = rd<uint8_t>(k_tgt_index);
     if (idx > 3) return false;
     const uint32_t w = k_tgt_windows + k_tgt_stride * idx;
@@ -325,7 +328,17 @@ extern "C" void ff8_bm_tick() {
         // next one (Down, Up, Right, Left, round again) when it changes nothing twice or brings the
         // hand back where it has been (a list that wraps, or Right/Left bouncing between the sides).
         uint16_t cur, can;
-        if (st != 0x16 || !targeting(&cur, &can)) { s.goal = G_NONE; return; }
+        if (st != 0x16 || !targeting(&cur, &can, true)) {
+            if (s.oks == 0) {
+                float hx, hy;
+                const int age = ff8_hand_seen(&hx, &hy);
+                const uint32_t w = k_tgt_windows + k_tgt_stride * rd<uint8_t>(k_tgt_index);
+                std::fprintf(stderr, "[bm] target %d: the target window closed after %d steps (state 0x%X, hand %d frames ago at %.0f,%.0f, window %u: %X %X %X, list %d)\n",
+                             s.a, s.steps, st, age, hx, hy, rd<uint8_t>(k_tgt_index), rd<uint16_t>(w + 2), rd<uint16_t>(w + 0xC), rd<uint16_t>(w + 0xE), (int)list_open());
+            }
+            s.goal = G_NONE;
+            return;
+        }
         if (cur & (1u << s.a)) {  // again while still choosing (a dropped press)
             if (s.oks == 0) std::fprintf(stderr, "[bm] target %d reached after %d steps\n", s.a, s.steps);
             if (++s.oks > k_max_oks) { s.goal = G_NONE; return; }

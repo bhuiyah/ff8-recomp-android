@@ -525,6 +525,21 @@ repository.
 - Also from FF7 2.0.8: files/steam/steam.log (SteamLog.java: JavaSteam's connection-level log lines, no
   message contents or tokens) goes into problem reports; the error message names the real cause; FF8 never had
   FF7's retry on another server, and now tries up to 8 servers within 90 s (sign-in, sync, open()).
-- Not in 0.4.4: the touch menu's target picker change (branch pending/target-steer: a direction that brings the
-  hand back where it has been is given up, for back attacks; FF7 2.0.7 parity). Tested Attack across to a party
-  member once; a second test was inconclusive and the Thor was taken back before it could be redone.
+- Not in 0.4.4: the touch menu's target picker change; it shipped in 0.4.5 (below).
+
+## 2026-12-01 Touch menu: party members as targets (0.4.5; FF7Recomp 2.0.7 parity)
+- Tapping a party member while the game's hand was on the enemies (Attack, or a spell that starts there) did
+  nothing: the picker pressed Right, the hand crossed to the party, and the picker stopped. It checks it is still
+  targeting by the game's hand quad (48x32 at uv 0.8125,0, drawn above y 316), and the hand the game draws over
+  the party side is not that quad: last seen 11 frames before, over the enemy (logged: state 0x16, window 0:
+  +2 F, +C 2, +E 7). Lists waiting for a target (+0x14 9, e.g. Curaga) skip the hand test, so heals were fine.
+  While steering, targeting(..., steering=true) now trusts the target window alone.
+- From FF7 2.0.7: a direction is kept while it takes the hand somewhere new and given up when it changes nothing
+  twice or brings the hand back where it has been (lists that wrap, Right/Left between the sides, a back attack
+  turning the sides around); Down, Up, Right, Left in turn, stopping after 8 such give-ups.
+- ff8.log: "[bm] target N reached after K steps", "not reached (the hand is on 0x..)", or "the target window
+  closed" with the state, hand and window values.
+- Tested on the Thor (Remastered, Jelleye on the Centra plains, one state): Squall's Attack on Zell, Squall,
+  Rinoa and the Jelleye all reached (8, 4, 7, 1 steps); Squall seen hitting Rinoa; Curaga from the Magic list on
+  Rinoa healed her (531 -> 1969). Not tested: a real back attack (none could be forced), the 2013 release.
+- FF7's other 2.0.7 fix (a command tap while the cursor is on Change row/Defend) has no FF8 counterpart.
