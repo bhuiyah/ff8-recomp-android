@@ -1950,7 +1950,7 @@ public class LauncherActivity extends Activity {
             // main only. Two settings underneath: battle_menu (the touch menu on the second screen) and
             // battle_menu_hide (the game's own windows left off the main screen while the touch menu shows them).
             col.addView(text("Battle menu", 16, TEXT));
-            col.addView(text("Where you choose commands in battle. The touch menu shows the game's commands, magic and "
+            col.addView(text("Where you choose commands in battle. The touch menu shows the game's commands, magic, GFs, items, Draw and "
                     + "targets as big buttons, with the enemies' HP and weaknesses; the buttons work the same everywhere", 14, DIM));
             RadioGroup bmg = new RadioGroup(this);
             final String[] bmNames = { "Second screen only", "Both screens", "Main screen only" };
