@@ -8,6 +8,8 @@
 // list is part of the state; before a load the current sets' GPU textures are deleted, and
 // after it every saved set gets fresh maps and has each palette it had uploaded again from
 // the image data in (restored) guest memory -- FFNx's own common_load_texture.
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <new>
@@ -33,6 +35,9 @@ extern TexturePacker texturePacker;   // ff8/vram.cpp
 extern std::unordered_map<uint32_t, double> field_model_divisor_map;   // ff8/remaster.cpp
 
 void stop_music_for_channel(int channel);   // music.cpp
+uint32_t ff8_play_midi(uint32_t music_id, int32_t volume, uint32_t unused1, uint32_t unused2);   // music.cpp
+extern bool next_music_channel;      // music.cpp: the channel ff8_play_midi plays on
+extern double next_music_fade_time;  // music.cpp
 // gl/deferred.cpp: queues allocated once from the game heap, kept across frames
 extern struct deferred_draw *deferred_draws;
 extern uint32_t num_deferred;
@@ -209,27 +214,44 @@ const ff7_savestate_hook g_viewport_hook = { "ffnx-viewport", nullptr, viewport_
 // ---- the scene around the state: music, and FFNx's per-field host state ------------------
 // FFNx sets these up when a scene is entered (the game's own calls), which a load skips: the
 // music the state had, and the field caches and widescreen layout FFNx derives from the field.
-struct SceneState { uint32_t music_id; uint32_t music_playing; int32_t mode; };
+// music_volume (the song's own volume, 0..1) came in FF8Recomp 0.4.1; older states have -1.
+struct SceneState { uint32_t music_id; uint32_t music_playing; int32_t mode; float music_volume; };
+constexpr size_t kSceneStateV1 = 12;   // music_id, music_playing, mode
 SceneState g_scene_loaded;
 bool g_scene_have;
 
 int scene_save(void *, ff7_ss_writer put, void *buf) {
-    SceneState s{ nxAudioEngine.currentMusicId(0), nxAudioEngine.isMusicPlaying(0) ? 1u : 0u, ff7_ss_driver_mode() };
+    SceneState s{ nxAudioEngine.currentMusicId(0), nxAudioEngine.isMusicPlaying(0) ? 1u : 0u, ff7_ss_driver_mode(), nxAudioEngine.getMusicVolume(0) };
     return put(buf, &s, sizeof s);
 }
 void scene_restore(void *, const void *data, size_t n) {
-    g_scene_have = n >= sizeof(SceneState);
-    if (g_scene_have) std::memcpy(&g_scene_loaded, data, sizeof g_scene_loaded);
+    g_scene_have = n >= kSceneStateV1;
+    if (g_scene_have) {
+        g_scene_loaded.music_volume = -1.0f;
+        std::memcpy(&g_scene_loaded, data, std::min(n, sizeof g_scene_loaded));
+    }
 }
 void scene_after_load(void *) {
     // the mode the state was saved in: FFNx's cached mode only catches up next frame
     const int mode = g_scene_have ? g_scene_loaded.mode : ff7_ss_driver_mode();
-    if (g_scene_have && ff8) g_scene_have = false;   // FF8: its music is restarted by the game (ff7_play_midi is FF7's)
+    // FF8: the game's own record of what plays (sd_music_play's current ids) comes back with the
+    // state, so it does not start the state's song again: a battle state loaded on the world map
+    // kept the world map's music (#20). Play it here through FFNx's FF8 path, on channel 0.
     if (g_scene_have) {
         const SceneState &s = g_scene_loaded;
         const uint32_t was = nxAudioEngine.currentMusicId(0);
         if (s.music_playing && (was != s.music_id || !nxAudioEngine.isMusicPlaying(0))) {
-            ff7_play_midi(s.music_id);
+            if (ff8) {
+                const bool channel = next_music_channel;
+                const double fade = next_music_fade_time;
+                next_music_channel = 0;
+                next_music_fade_time = 0.0;
+                const int32_t volume = s.music_volume >= 0.0f ? int32_t(std::lround(std::min(s.music_volume, 1.0f) * 127.0f)) : -1;
+                ff8_play_midi(s.music_id, volume, 0, 0);
+                next_music_channel = channel;
+                next_music_fade_time = fade;
+            } else
+                ff7_play_midi(s.music_id);
             ffnx_info("savestate: music %u -> %u\n", was, s.music_id);
         } else if (!s.music_playing && nxAudioEngine.isMusicPlaying(0)) {
             stop_music_for_channel(0);
