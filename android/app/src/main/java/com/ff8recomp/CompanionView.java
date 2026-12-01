@@ -103,7 +103,7 @@ public class CompanionView extends View {
     private static final int V_JUNCTION = 6, V_MAGIC = 7, V_GF = 8, V_CARDS = 9;
     /** Missable warnings (Missables.java, as FF9Recomp 1.0): a gold strip on FF8's Auto tab while the story
      *  is in a stretch with things that can't be done later; a tap opens its list (V_MISS). It opens by
-     *  itself once per stretch. Settings > Screens > Missable warnings turns it off. */
+     *  itself once per stretch. Settings > Screen > Missable warnings turns it off. */
     private static final int V_MISS = 10;
     private boolean missOpen, missOn = true;
     private int missTestSc;   // test only (TestControl SET miss_test_sc): this story value instead of the game's
@@ -192,7 +192,7 @@ public class CompanionView extends View {
         tab = Math.max(0, Math.min(TABS.length - 1, prefs.getInt("tab", 0)));
         wide = prefs.getBoolean("wide", false);
         android.content.SharedPreferences lp = c.getSharedPreferences("launcher", Context.MODE_PRIVATE);
-        missOn = lp.getBoolean("missables", true);   // Settings > Screens
+        missOn = lp.getBoolean("missables", true);   // Settings > Screen
         missTestSc = lp.getInt("miss_test_sc", 0);
         final Context app = c.getApplicationContext();
         new Thread(() -> {
@@ -473,7 +473,7 @@ public class CompanionView extends View {
             }
             y += 12 * u;
         }
-        label(c, "Settings > Screens turns these off.", in.left, y + 26 * u, 22 * u, DIM, Paint.Align.LEFT);
+        label(c, "Settings > Screen turns these off.", in.left, y + 26 * u, 22 * u, DIM, Paint.Align.LEFT);
         return y + 40 * u;
     }
 

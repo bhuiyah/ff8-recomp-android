@@ -454,3 +454,13 @@ repository.
   that stretch's heading is "Before you finish in Balamb".
 - Thor: faked 382 -> "Before you leave Deling City" with 2 things, the flash, tap closes/opens; the real value of
   Slot 1's newest save -> the Balamb stretch (Pandemona not yet drawn: right); the setting off -> no strip.
+
+## 2026-11-30 0.3.0 (joint launch with FF7Recomp 2.0 and FF9Recomp 1.0)
+- FF7Recomp #99 parity (605e569): floating sticks drawn only while held, Haptics as USAGE_PHYSICAL_EMULATION on API 33+
+  (Thor: dumpsys vibrator_manager shows it), floating areas to 400%, Extra fine grid on a sideways-scrolling row.
+- Community share tested live: "TEST ff8 (take down)" shared from the Thor, published by the user on /admin, shown under
+  Get mods > Community 1 with its mods; taken down afterwards by the user.
+- Release smoke test on the Thor: 0.3.0 installed, kit unchanged ("Ready"), Continue -> world map at aspect 4 fills the
+  height; a 16:9 state refuses to load at 4:3 (expected); the missables list's footer said "Settings > Screens", the
+  page is "Screen": fixed. Ready-made setups: none yet (setups.json "setups": []), they can come without a release.
+- Still open: #20 textures after a state load (TexturePacker host state; design in the issue-check pending file).
