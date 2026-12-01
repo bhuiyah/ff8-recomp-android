@@ -1337,6 +1337,9 @@ public class CompanionView extends View {
         c.drawText("👉", b.left - 6 * u + bob, b.centerY() + 16 * u, emoji);
     }
 
+    /** FF8's portraits are 2:3 (64 x 96); the battle menu's frames keep that shape so the whole face shows. */
+    private static final float FACE_ASPECT = (float) Portraits.FACE_W / Portraits.FACE_H;
+
     /** A party member's portrait in a frame; the frame flashes when their Limit is ready. */
     private void bmFace(Canvas c, JSONObject m, RectF b, float u, boolean ready) {
         int id = m.optInt("id");
@@ -1352,7 +1355,7 @@ public class CompanionView extends View {
         if (f != null) {
             float s = Math.max(b.width() / f.getWidth(), b.height() / f.getHeight());
             float w = f.getWidth() * s, h = f.getHeight() * s;
-            r.set(b.centerX() - w / 2, b.top, b.centerX() + w / 2, b.top + h);
+            r.set(b.centerX() - w / 2, b.centerY() - h / 2, b.centerX() + w / 2, b.centerY() + h / 2);
             c.drawBitmap(f, null, r, mapPaint);
         } else {
             String n = m.optString("name");
@@ -1476,7 +1479,7 @@ public class CompanionView extends View {
         float othersW = Math.min(300 * u, strip.width() * 0.34f);
         if (me != null) {
             boolean myReady = (ready & (1 << who)) != 0;
-            RectF fb = new RectF(strip.left + 14 * u, strip.top + 12 * u, strip.left + 14 * u + (sh - 24 * u) * 0.875f, strip.bottom - 12 * u);
+            RectF fb = new RectF(strip.left + 14 * u, strip.top + 12 * u, strip.left + 14 * u + (sh - 24 * u) * FACE_ASPECT, strip.bottom - 12 * u);
             bmFace(c, me, fb, u, myReady);
             float x = fb.right + 18 * u, xr = strip.right - othersW - 20 * u;
             fitLabel(c, me.optString("name") + "'s turn", x, strip.top + 44 * u, 32 * u, xr - x - 160 * u, WHITE, Paint.Align.LEFT);
@@ -1494,7 +1497,7 @@ public class CompanionView extends View {
             JSONObject m = party.optJSONObject(i);
             if (m == null) continue;
             float fs = Math.min(oh - 6 * u, 44 * u);
-            RectF fb = new RectF(strip.right - othersW, oy, strip.right - othersW + fs * 0.875f, oy + fs);
+            RectF fb = new RectF(strip.right - othersW, oy, strip.right - othersW + fs * FACE_ASPECT, oy + fs);
             bmFace(c, m, fb, u, (ready & (1 << i)) != 0);
             float bx = fb.right + 12 * u;
             label(c, m.optString("name"), bx, oy + fs * 0.45f, 20 * u, LABEL, Paint.Align.LEFT);
@@ -1684,7 +1687,7 @@ public class CompanionView extends View {
             float x = b.left + 22 * u;
             JSONObject o = enemy ? enemyAt(a) : partyAt(a);
             if (!enemy) {
-                RectF fb = new RectF(x, b.top + 8 * u, x + (rowH - 16 * u) * 0.875f, b.bottom - 8 * u);
+                RectF fb = new RectF(x, b.top + 8 * u, x + (rowH - 16 * u) * FACE_ASPECT, b.bottom - 8 * u);
                 bmFace(c, o, fb, u, false);
                 x = fb.right + 16 * u;
             }
