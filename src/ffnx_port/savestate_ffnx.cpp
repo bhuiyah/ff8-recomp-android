@@ -26,6 +26,9 @@
 #include "audio.h"
 #include "music.h"
 #include "ff8_savestate.h"
+#include "ff8/texture_packer.h"
+
+extern TexturePacker texturePacker;   // ff8/vram.cpp
 
 void stop_music_for_channel(int channel);   // music.cpp
 // gl/deferred.cpp: queues allocated once from the game heap, kept across frames
@@ -122,6 +125,31 @@ void ss_after_load(void *) {
 }
 
 const ff7_savestate_hook g_hook = { "ffnx-textures", nullptr, ss_save, ss_before_load, ss_restore, ss_after_load };
+
+// ---- FF8's texture map (ff8/texture_packer.h, GitHub #20): which image data is which VRAM
+// rectangle and which textures (HD images) sit where. It is this launch's host state; a state
+// from another moment brought back guest memory that this map did not describe, and textures
+// came out flat or from somewhere else until the next field or battle. Saved with the state and
+// made again on load, before the texture sets above are uploaded again (registered first).
+std::vector<uint8_t> g_packer;
+bool g_packer_have;
+int packer_save(void *, ff7_ss_writer put, void *buf) {
+    std::vector<uint8_t> v;
+    if (ff8) texturePacker.ssSave(v);
+    return v.empty() ? 0 : put(buf, v.data(), v.size());
+}
+void packer_restore(void *, const void *data, size_t n) {
+    g_packer.assign((const uint8_t *)data, (const uint8_t *)data + n);
+    g_packer_have = n > 0;
+}
+void packer_after_load(void *) {
+    if (ff8 && g_packer_have && !texturePacker.ssLoad(g_packer.data(), g_packer.size()))
+        ffnx_warning("savestate: the state's texture map could not be read\n");
+    g_packer.clear();
+    g_packer.shrink_to_fit();
+    g_packer_have = false;
+}
+const ff7_savestate_hook g_packer_hook = { "ffnx-texpacker", nullptr, packer_save, nullptr, packer_restore, packer_after_load };
 
 // ---- the scene around the state: music, and FFNx's per-field host state ------------------
 // FFNx sets these up when a scene is entered (the game's own calls), which a load skips: the
@@ -240,7 +268,7 @@ void kept_after_load(void *) {
 const ff7_savestate_hook g_kept_hook = { "ffnx-kept", nullptr, kept_save, nullptr, kept_restore, kept_after_load };
 
 struct Register {
-    Register() { ff7_savestate_register(&g_hook); ff7_savestate_register(&g_scene_hook); ff7_savestate_register(&g_prompts_hook);
+    Register() { ff7_savestate_register(&g_packer_hook); ff7_savestate_register(&g_hook); ff7_savestate_register(&g_scene_hook); ff7_savestate_register(&g_prompts_hook);
                  ff7_savestate_register(&g_deferred_hook); ff7_savestate_register(&g_kept_hook); }
 } g_register;
 

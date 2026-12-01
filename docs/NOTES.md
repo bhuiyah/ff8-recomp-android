@@ -464,3 +464,19 @@ repository.
   height; a 16:9 state refuses to load at 4:3 (expected); the missables list's footer said "Settings > Screens", the
   page is "Screen": fixed. Ready-made setups: none yet (setups.json "setups": []), they can come without a release.
 - Still open: #20 textures after a state load (TexturePacker host state; design in the issue-check pending file).
+
+## 2026-11-30 #20 textures after a state load: the TexturePacker map travels with states, 0.3.1
+- Cause confirmed on the Thor (0.3.0, Remastered): a battle state saved, the app restarted, loaded at the title ->
+  Squall's head drawn with another texture. FFNx's TexturePacker (_tiledTexs: image data pointer -> VRAM rect,
+  _vramTextureIds, _textures with their HD mods) is host state of the launch; the state's guest pointers were matched
+  against the current launch's map.
+- Fix: TexturePacker::ssSave/ssLoad (tools/ffnx_edit_ff8.py, "GitHub #20 (0.3.1)", applied by hand) + the
+  "ffnx-texpacker" hook in savestate_ffnx.cpp, registered before "ffnx-textures". Saved: _tiledTexs (guest VAs),
+  _vramTextureIds run-length, each texture's recipe (setTexture args: names, rects, textureCount, rgbaModifier;
+  setTextureBackground args: rect, maxW, tiles, extension) and animation frame state. On load: clear both maps, make
+  each texture again (HD images loaded again), then the VRAM ids as saved. World map redirections are not rebuilt.
+  States without the record (0.3.0 and older) load as before.
+- Thor, Remastered: battle state after a restart -> right faces and command box; the same state twice in one launch;
+  a 0.3.0 state still loads. Log: "texture map made again: 15 textures (9 with images), 17 image data blocks".
+- Not fixed, separate: a state saved in the Garden's cockpit field (Garden flying) loads with a huge zoomed-in view,
+  with or without a restart, on 0.3.0 too. Not tested: 2013 with this.
