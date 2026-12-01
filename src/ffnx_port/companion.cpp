@@ -262,6 +262,7 @@ extern "C" void ff7_companion_command(int cmd) { g_command = cmd; }
 extern "C" void ff7_companion_battle_tick();                    // companion_render.cpp
 extern "C" void ff7_boosters_frame();                           // boosters.cpp
 extern "C" void ff8_boosters_frame();
+extern "C" void ff8_bm_tick();                                  // battle_menu_ff8.cpp: the touch battle menu
 extern "C" void ff8_boosters_speed_button();
 extern "C" void ff7_achievements_frame();                       // achievements.cpp
 extern "C" unsigned ff7_achievements_last(char *title, unsigned size, unsigned *points);
@@ -391,6 +392,7 @@ std::string ff8_companion_snapshot();                           // companion_ff8
 extern "C" void ff7_companion_frame() {
     if (ff8) {
         ff8_boosters_frame();   // EXP from battles (#20)
+        ff8_bm_tick();          // the touch battle menu steering the game's cursor
         // FF8: its own snapshot; the buttons that apply (2x speed, random battles off, save and load state)
         switch (g_command.exchange(0)) {
         case 1: ff8_boosters_speed_button(); break;   // 2x on/off, or 1.5x / 2x / 3x (#18, boosters.cpp)

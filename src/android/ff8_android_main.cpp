@@ -429,6 +429,21 @@ Java_com_ff8recomp_CompanionView_nativeTap(JNIEnv *, jclass, jint buttons) {
     ff7_platform_pad_inject((unsigned short)buttons);
 }
 
+// the touch battle menu (src/ffnx_port/battle_menu_ff8.cpp): a tap steers the game's own cursor
+extern "C" void ff8_bm_tap(int kind, int a, int b) __attribute__((weak));
+extern "C" void ff7_companion_battle_menu_shown() __attribute__((weak));
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_ff8recomp_CompanionView_nativeBattleMenu(JNIEnv *, jclass, jint kind, jint a, jint b) {
+    if (ff8_bm_tap) ff8_bm_tap(kind, a, b);
+}
+
+// the bottom screen drew the touch battle menu: the top screen leaves the game's windows off
+extern "C" JNIEXPORT void JNICALL
+Java_com_ff8recomp_CompanionView_nativeBattleMenuShown(JNIEnv *, jclass) {
+    if (ff7_companion_battle_menu_shown) ff7_companion_battle_menu_shown();
+}
+
 // the bottom screen's battle windows (src/ffnx_port/companion_render.cpp)
 extern "C" void ff7_companion_set_area(int top, int bottom) __attribute__((weak));
 extern "C" void ff7_companion_battle_tap(float x, float y) __attribute__((weak));

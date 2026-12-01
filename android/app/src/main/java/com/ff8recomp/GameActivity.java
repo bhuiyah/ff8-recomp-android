@@ -998,6 +998,8 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback {
         boolean overlay = panelsButton || panelKeyBit != 0;
         if (portrait || split || overlay) panel = new CompanionView(this);
         if (split || (overlay && !portrait)) panel.setDeck(getIntent().getBooleanExtra("bottom_buttons", true));
+        if (panel != null) panel.setBattleMenu(getIntent().getBooleanExtra("battle_menu", true));
+        if (panel != null) panel.setBattleMenuHideTop(getIntent().getBooleanExtra("battle_menu_hide", true));
         arrange(wantStacked());
         preferHighestRefreshRate(getWindow(), Compat.display(this));
         startDisplayWatch();
@@ -1137,6 +1139,8 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback {
         layers.addView(windows);
         CompanionView panels = new CompanionView(ctx);
         panels.setDeck(getIntent().getBooleanExtra("bottom_buttons", true));
+        panels.setBattleMenu(getIntent().getBooleanExtra("battle_menu", true));
+        panels.setBattleMenuHideTop(getIntent().getBooleanExtra("battle_menu_hide", true));
         layers.addView(panels);
         // the top screen's CRT filter here too, over the panels and the battle windows
         if (getIntent().getBooleanExtra("crt_filter", false)) layers.addView(new CrtOverlay(ctx));

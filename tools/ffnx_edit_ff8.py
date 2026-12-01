@@ -547,3 +547,11 @@ FF8_EDITS += [
      '\tIdentifiedTexture tex(name, TextureInfos(x, y, w, h, Tim::Bpp16, true));\n\ttex.recipe.kind = 2;   // FF8Recomp (GitHub #20): for save states\n\ttex.recipe.bgX = x; tex.recipe.bgY = y; tex.recipe.bgW = w; tex.recipe.bgH = h; tex.recipe.bgMaxW = maxW;\n\ttex.recipe.tiles = mapTiles;\n\tif (extension != nullptr) tex.recipe.extension = extension;\n'),
     ('ff8/texture_packer.cpp', 'void TexturePacker::IdentifiedTexture::setCurrentAnimationFrame(int frameId)\n', TP_SS_CODE + 'void TexturePacker::IdentifiedTexture::setCurrentAnimationFrame(int frameId)\n'),
 ]
+
+# ---- touch battle menu (FF7Recomp 2.0.2 parity): FF8 battle 2D draws go through companion_render.cpp too,
+# which leaves the game's battle windows off the top screen while the bottom screen shows the menu. Applied by hand.
+FF8_EDITS += [
+    ('gl/gl.cpp',
+     'if (!ff8 && vertextype == TLVERTEX && mode == MODE_BATTLE) ffnx_companion_route_2d(vertices, vertexcount);',
+     'if (vertextype == TLVERTEX && mode == MODE_BATTLE) ffnx_companion_route_2d(vertices, vertexcount);   // FF8: the touch battle menu hides the windows'),
+]

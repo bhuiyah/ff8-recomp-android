@@ -19,6 +19,8 @@
 #include <cstring>
 #include <set>
 #include <string>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -44,7 +46,25 @@ bool g_active;                            // this frame: battle, with a bottom s
 bool g_route;                             // the next Renderer::draw goes to the bottom screen
 bool g_enabled = true;
 
+// The touch battle menu (battle_menu_ff8.cpp, CompanionView) on the bottom screen: while it is shown
+// there, the game's own battle windows (everything drawn below the band's top) are left off the top
+// screen. CompanionView says so every frame it draws the menu; when it stops (the panels hidden or
+// on another tab, the setting off, a window the menu cannot show) the windows are back within half
+// a second. A dropped draw is submitted to a tiny offscreen target nobody shows (FF7Recomp 2.0.2).
+// FF8's windows start higher than FF7's (the command window's top is at 321 of 480).
+constexpr float k_hide_y0 = 316.0f;
+constexpr uint16_t k_view_drop = 248;
+std::atomic<int64_t> g_bm_seen_ms{ 0 };
+bool g_hiding, g_drop;
+bgfx::FrameBufferHandle g_drop_fb = BGFX_INVALID_HANDLE;
+
+int64_t now_ms() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
 }  // namespace
+
+extern "C" void ff7_companion_battle_menu_shown() { g_bm_seen_ms.store(now_ms()); }
 
 
 // ---- touch on the battle windows ----------------------------------------------------------
@@ -201,7 +221,7 @@ void ffnx_companion_frame_begin() {
         }
     }
     struct game_mode *m = getmode_cached();
-    g_active = g_enabled && bgfx::isValid(g_fb) && m && m->driver_mode == MODE_BATTLE;
+    g_active = g_enabled && !ff8 && bgfx::isValid(g_fb) && m && m->driver_mode == MODE_BATTLE;   // FF8: never (its windows stay on top, or are hidden)
     g_route = false;
     g_extra = 0;
     // a list window seen last frame keeps the wide layout (a few frames of grace so a list
@@ -210,6 +230,15 @@ void ffnx_companion_frame_begin() {
     else if (g_wide_hold > 0) g_wide_hold--;
     g_wide = g_force_whole || g_wide_hold > 0;
     g_wide_seen = false;
+    g_drop = false;
+    g_hiding = !g_active && m && m->driver_mode == MODE_BATTLE && now_ms() - g_bm_seen_ms.load() < 500;
+    if (g_hiding) {
+        if (!bgfx::isValid(g_drop_fb)) g_drop_fb = bgfx::createFrameBuffer(8, 8, bgfx::TextureFormat::BGRA8);
+        bgfx::setViewFrameBuffer(k_view_drop, g_drop_fb);
+        bgfx::setViewRect(k_view_drop, 0, 0, 8, 8);
+        bgfx::setViewMode(k_view_drop, bgfx::ViewMode::Sequential);
+        bgfx::touch(k_view_drop);
+    }
     if (!g_active) return;
 
     layout();
@@ -221,11 +250,43 @@ void ffnx_companion_frame_begin() {
 }
 
 // A 2D draw in battle: does it belong to the bottom screen?
+// FF8's hand (48x32, this corner of its texture page): where it was last drawn. Over the battle
+// (above the windows) it is choosing a target (battle_menu_ff8.cpp).
+namespace {
+float g8_hand_x, g8_hand_y;
+uint64_t g8_hand_frame;
+void track_hand_ff8(const struct nvertex *v) {
+    float ax = 1e9f, ay = 1e9f, bx = -1e9f, by = -1e9f, u0 = 1e9f, v0 = 1e9f;
+    for (int i = 0; i < 4; i++) {
+        if (v[i].color.w < 0.5f) return;
+        ax = std::min(ax, v[i]._.x); bx = std::max(bx, v[i]._.x); ay = std::min(ay, v[i]._.y); by = std::max(by, v[i]._.y);
+        u0 = std::min(u0, v[i].u); v0 = std::min(v0, v[i].v);
+    }
+    if (std::fabs(bx - ax - 48) > 3 || std::fabs(by - ay - 32) > 3 || std::fabs(u0 - 0.8125f) > 0.01f || v0 > 0.01f) return;
+    g8_hand_x = ax; g8_hand_y = ay; g8_hand_frame = g_frame;
+}
+}  // namespace
+
+// Frames since FF8's hand was last drawn, and where (its top-left in the game's 640x480).
+extern "C" int ff8_hand_seen(float *x, float *y) {
+    *x = g8_hand_x; *y = g8_hand_y;
+    const uint64_t age = g_frame - g8_hand_frame;
+    return age > 1000 ? 1000 : (int)age;
+}
+
 void ffnx_companion_route_2d(const struct nvertex *v, uint32_t n) {
     g_route = false;
     if (!v || !n) return;
-    if (n == 4) track_hand(v);
-    if (!g_active) return;
+    if (n == 4) { if (ff8) track_hand_ff8(v); else track_hand(v); }
+    if (!g_active) {
+        if (!g_hiding) return;
+        // only the windows: flat 2D (rhw 1). FF8 draws its battle ground pre-transformed too
+        // (rhw near 0), and that stays.
+        for (uint32_t i = 0; i < n; i++)
+            if (v[i]._.y < k_hide_y0 - 0.5f || v[i].color.w < 0.5f) return;
+        g_route = g_drop = true;              // a battle window: not on the top screen
+        return;
+    }
     for (uint32_t i = 0; i < n; i++)
         if (v[i]._.y < k_band_y0 - 0.5f) return;
     // A window across the split (the Magic/Item/Limit lists) means the wide layout: on a
@@ -243,6 +304,7 @@ void ffnx_companion_route_2d(const struct nvertex *v, uint32_t n) {
 bool ffnx_companion_take_draw(uint16_t *view) {
     if (!g_route) return false;
     g_route = false;
+    if (g_drop) { g_drop = false; *view = k_view_drop; g_extra = 0; return true; }
     *view = k_view;
     g_extra = g_nregions - 1;
     return true;
