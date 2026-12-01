@@ -29,6 +29,8 @@
 #include "ff8/texture_packer.h"
 
 extern TexturePacker texturePacker;   // ff8/vram.cpp
+#include <unordered_map>
+extern std::unordered_map<uint32_t, double> field_model_divisor_map;   // ff8/remaster.cpp
 
 void stop_music_for_channel(int channel);   // music.cpp
 // gl/deferred.cpp: queues allocated once from the game heap, kept across frames
@@ -151,6 +153,59 @@ void packer_after_load(void *) {
 }
 const ff7_savestate_hook g_packer_hook = { "ffnx-texpacker", nullptr, packer_save, nullptr, packer_restore, packer_after_load };
 
+// ---- FF8 Remastered's field model scaling (ff8/remaster.cpp): the HD field models are drawn
+// scaled down by a divisor per model, a table FFNx fills when a field loads (keyed by the game's
+// model addresses). A field state loaded from another scene (the world map, the title, another
+// field) kept that scene's table, and the field's models came out unscaled: huge.
+std::vector<std::pair<uint32_t, double>> g_divisors;
+bool g_divisors_have;
+int divisors_save(void *, ff7_ss_writer put, void *buf) {
+    if (!ff8) return 0;
+    std::vector<std::pair<uint32_t, double>> v(field_model_divisor_map.begin(), field_model_divisor_map.end());
+    uint32_t n = (uint32_t)v.size();
+    if (put(buf, &n, 4)) return -1;
+    for (auto &kv : v) if (put(buf, &kv.first, 4) || put(buf, &kv.second, 8)) return -1;
+    return 0;
+}
+void divisors_restore(void *, const void *data, size_t n) {
+    g_divisors.clear();
+    g_divisors_have = false;
+    if (n < 4) return;
+    uint32_t count;
+    std::memcpy(&count, data, 4);
+    if (n != 4 + 12ull * count) return;
+    const uint8_t *p = (const uint8_t *)data + 4;
+    for (uint32_t i = 0; i < count; i++, p += 12) {
+        uint32_t k; double d;
+        std::memcpy(&k, p, 4);
+        std::memcpy(&d, p + 4, 8);
+        g_divisors.emplace_back(k, d);
+    }
+    g_divisors_have = true;
+}
+void divisors_after_load(void *) {
+    if (ff8 && g_divisors_have) field_model_divisor_map = std::unordered_map<uint32_t, double>(g_divisors.begin(), g_divisors.end());
+    g_divisors.clear();
+    g_divisors_have = false;
+}
+const ff7_savestate_hook g_divisors_hook = { "ffnx-field-models", nullptr, divisors_save, nullptr, divisors_restore, divisors_after_load };
+
+// ---- the renderer's viewport (common_setviewport): the game sets it when a scene starts, so a
+// state loaded from another scene kept that scene's (a field drawn in the world map's wide view).
+uint32_t g_viewport[4];
+bool g_viewport_have;
+int viewport_save(void *, ff7_ss_writer put, void *buf) { return put(buf, current_state.viewport, sizeof current_state.viewport); }
+void viewport_restore(void *, const void *data, size_t n) {
+    g_viewport_have = n == sizeof g_viewport;
+    if (g_viewport_have) std::memcpy(g_viewport, data, n);
+}
+void viewport_after_load(void *) {
+    if (g_viewport_have && g_viewport[2] && g_viewport[3])
+        common_setviewport(g_viewport[0], g_viewport[1], g_viewport[2], g_viewport[3], common_externals.get_game_object());
+    g_viewport_have = false;
+}
+const ff7_savestate_hook g_viewport_hook = { "ffnx-viewport", nullptr, viewport_save, nullptr, viewport_restore, viewport_after_load };
+
 // ---- the scene around the state: music, and FFNx's per-field host state ------------------
 // FFNx sets these up when a scene is entered (the game's own calls), which a load skips: the
 // music the state had, and the field caches and widescreen layout FFNx derives from the field.
@@ -268,7 +323,7 @@ void kept_after_load(void *) {
 const ff7_savestate_hook g_kept_hook = { "ffnx-kept", nullptr, kept_save, nullptr, kept_restore, kept_after_load };
 
 struct Register {
-    Register() { ff7_savestate_register(&g_packer_hook); ff7_savestate_register(&g_hook); ff7_savestate_register(&g_scene_hook); ff7_savestate_register(&g_prompts_hook);
+    Register() { ff7_savestate_register(&g_packer_hook); ff7_savestate_register(&g_divisors_hook); ff7_savestate_register(&g_viewport_hook); ff7_savestate_register(&g_hook); ff7_savestate_register(&g_scene_hook); ff7_savestate_register(&g_prompts_hook);
                  ff7_savestate_register(&g_deferred_hook); ff7_savestate_register(&g_kept_hook); }
 } g_register;
 

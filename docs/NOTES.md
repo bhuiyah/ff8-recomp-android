@@ -480,3 +480,16 @@ repository.
   a 0.3.0 state still loads. Log: "texture map made again: 15 textures (9 with images), 17 image data blocks".
 - Not fixed, separate: a state saved in the Garden's cockpit field (Garden flying) loads with a huge zoomed-in view,
   with or without a restart, on 0.3.0 too. Not tested: 2013 with this.
+
+## 2026-11-30 Field states loaded from another scene came out zoomed in (Remastered), 0.3.2
+- Repro (Thor, Remastered, 16:9): state saved in bgsido_7 (the Garden deck while flying), loaded from the world map
+  or the title -> huge flat shapes; saved and loaded in the same field -> fine.
+- Causes, both FFNx host state set when a scene starts: (1) remaster.cpp field_model_divisor_map (per-model divisor
+  for the HD field models, keyed by the game's model addresses) kept the other scene's table -> models unscaled;
+  (2) the renderer viewport (common_setviewport: current_state.viewport, d3dviewport_matrix, scissor) kept the world
+  map's wide view -> the field spilled past its 4:3 frame.
+- Fix: savestate_ffnx.cpp hooks "ffnx-field-models" (the divisor table) and "ffnx-viewport" (common_setviewport with
+  the saved viewport after load). No FFNx source edits (field_model_divisor_map is a global).
+- Thor: bgsido_7 state from the world map and from the title -> as saved; a world-map state from the field -> right;
+  a battle state from the field after a restart -> right. World map loaded from elsewhere still shows the plainer
+  ground (TexturePacker redirections are not rebuilt).
