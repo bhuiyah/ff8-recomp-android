@@ -568,3 +568,21 @@ repository.
   launcher's "Get Lossless.dll from Steam again" twice in one run: added both times. Not tested: picking a
   file (the system picker) with the new messages; frame generation itself (the dll is byte-identical).
 - Still open: lsfg-vk 2's engine, for when no branch has the old Lossless.dll any more.
+
+## 2026-12-02 Mod Trimmer (0.4.9, FF7Recomp 2.0.12 / FF7Recomp #106 parity)
+- Options > Trim… deletes a mod's files that its chosen options never use (src/android/mod_trim.cpp, launcher
+  only, in libff8launcher; the game and the kit are unchanged). Same rules as FF7Recomp: removable = under a
+  declared ModFolder/Conditional that is inactive and under no active one (src/mods/mods.cpp reads active folders
+  only, hext included). Always kept: files outside declared folders, mods with no declared folders, a root folder,
+  PreviewFile pictures, folders whose ActiveWhen depends on ffnx_* keys, GameLanguage, options tied to
+  ff7_fps_limiter or ff8_fps_limiter in FFNxConfig (FF8's launcher does not set them, kept to be safe) or set by
+  another installed mod's <Compatibility> Setting. Unknown = keep.
+- .iro: kept entries copied as stored into <mod>.trimming (version 0x10001), read back and hashed, then renamed
+  over the mod. Folder mods: files unlinked, emptied folders removed.
+- Trimmed mods: files/mods/trimmed.json {file: stamp, options}; options locked in every profile/setup while the
+  stamp matches; reinstalling frees them. ✂ on the Mods row.
+- Tested on the Thor (Remastered): device unit test (synthetic folder mod + v0x10000 .iro with every rule kind,
+  incl. an ff8_fps_limiter-bound option and another mod's Compatibility Setting: 7 of 20 files dropped, kept .iro
+  entries byte-identical, emptied folders removed); in the app with an adb-pushed .iro (shell-owned; the .iro
+  path replaced it fine): plan 8 files, trim, trimmed.json written, ✂ on the row, options locked and no Trim…,
+  Remove cleared trimmed.json.
