@@ -11,6 +11,7 @@
 #include "recomp_types.h"
 #include "win32hle.h"
 #include "game_image.h"
+#include "game_tail.h"   /* where the top of the game's memory is on this device (#27) */
 
 extern const char *g_cur_import;   /* host_lite.c: the shim being run, for diagnostics */
 void ff7_trace_dump(int last);     /* ff8_trace.c */

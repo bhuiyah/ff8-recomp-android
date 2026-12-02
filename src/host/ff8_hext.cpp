@@ -9,6 +9,7 @@
 // run_lift.py), and the function holding a write with no lifted counterpart is switched to
 // the x86 interpreter (src/interp), which runs the bytes in memory -- the patch included.
 #include "game_image.h"
+#include "game_tail.h"   /* where the top of the game's memory is on this device (#27) */
 #include <chrono>
 #include <cstdint>
 #include <cstdio>

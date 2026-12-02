@@ -13,7 +13,12 @@ Constants that only look like addresses (0x02000000 is a flag) are not in it.
 """
 import os, re, struct
 
-CUT, HI, DELTA = 0x01F9DC40, 0x0279F000, 0x69180000   # game_image.h
+CUT, HI, DELTA = 0x01F9DC40, 0x0279F000, 0x69180000   # game_image.h (GAME_TAIL_DELTA_USUAL)
+# Where the usual place is taken on a device (#27), the launcher lifts with another (GameBuild.tailDelta)
+if os.environ.get('FF8_TAIL_DELTA'):
+    DELTA = int(os.environ['FF8_TAIL_DELTA'], 0)
+    if DELTA & 0xFFFF or not 0 < DELTA <= 0x7F000000 - 0x0282B000:
+        raise SystemExit(f'tail_reloc: FF8_TAIL_DELTA=0x{DELTA:X} is not a place for the game memory')
 IAT_LO, IAT_HI = 0x027C10B4, 0x027C10D4   # the 2013 release's own import slots (registry, DirectSound); the
 IAT_RM_LO, IAT_RM_HI = 0x00B69000, 0x00B6D000   # Remastered's program has those in .rdata: left alone
 HERE = os.path.dirname(os.path.abspath(__file__))

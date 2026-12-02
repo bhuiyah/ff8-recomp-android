@@ -16,6 +16,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include "game_image.h"
+#include "game_tail.h"   /* where the top of the game's memory is on this device (#27) */
 
 #ifndef MAP_FIXED_NOREPLACE
 #define MAP_FIXED_NOREPLACE 0x100000
@@ -47,8 +48,25 @@ static int reserve(uint32_t lo, uint32_t hi) {
 
 static int g_image_ok, g_tail_ok;
 
+/* Where the tail is: the place the game was lifted for (GameBuild.tailDelta, #27), which
+ * GameActivity passes as FF8_TAIL_DELTA before it loads this library. */
+uint32_t ff8_tail_delta = GAME_TAIL_DELTA_USUAL;
+
 /* As the library loads, before the app's threads map more. */
 __attribute__((constructor(101))) static void reserve_early(void) {
+    const char *d = getenv("FF8_TAIL_DELTA");
+    if (d && *d) {
+        unsigned long v = strtoul(d, NULL, 0);
+        if (v && !(v & 0xFFFFu) && v + GAME_TAIL_OLD_END <= 0x7F000000ul) ff8_tail_delta = (uint32_t)v;
+        else fprintf(stderr, "[tail] FF8_TAIL_DELTA=%s is not a place for the game's memory: 0x%08X\n", d, GAME_TAIL_DELTA_USUAL);
+    }
+    /* Test: FF8_SIMULATE_TAIL_TAKEN=1 (files/env.txt; GameActivity sets it before loading this
+     * library) maps something over the usual place, as a Retroid Pocket Classic's Java heap has. */
+    if (getenv("FF8_SIMULATE_TAIL_TAKEN")) {
+        void *p = mmap((void *)(uintptr_t)(0x01F9D000u + GAME_TAIL_DELTA_USUAL), GAME_TAIL_OLD_END - 0x01F9D000u, PROT_NONE,
+                       MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED_NOREPLACE, -1, 0);
+        fprintf(stderr, "[tail] test: the usual place %s\n", p == (void *)(uintptr_t)(0x01F9D000u + GAME_TAIL_DELTA_USUAL) ? "occupied" : "not free");
+    }
     g_image_ok = reserve(0x00400000u, GAME_TAIL_PAGE_END);
     g_tail_ok = reserve(GAME_TAIL_LO, GAME_TAIL_HI);
 }

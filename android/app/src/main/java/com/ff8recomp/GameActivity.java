@@ -252,10 +252,22 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback {
             for (String line; (line = r.readLine()) != null; )
                 if (line.trim().equals("FF7_SIMULATE_STATIC_TAKEN=1"))
                     android.system.Os.setenv("FF7_SIMULATE_STATIC_TAKEN", "1", true);
+                else if (line.trim().equals("FF8_SIMULATE_TAIL_TAKEN=1"))   // GameBuild.simulateTailTaken
+                    android.system.Os.setenv("FF8_SIMULATE_TAIL_TAKEN", "1", true);
         } catch (Exception ignored) {
         }
         if (new java.io.File(ctx.getApplicationInfo().nativeLibraryDir, "libff8.so").isFile()) System.loadLibrary("ff8");
-        else System.load(new GameBuild(ctx).lib.getAbsolutePath());
+        else {
+            // where this device's build has the top of the game's memory (GameBuild.tailDelta, #27):
+            // read by src/host/ff8_tail.c as the library loads
+            GameBuild b = new GameBuild(ctx);
+            String d = GameBuild.readText(b.tailFile());
+            try {
+                if (!d.isEmpty()) android.system.Os.setenv("FF8_TAIL_DELTA", d, true);
+            } catch (Exception ignored) {
+            }
+            System.load(b.lib.getAbsolutePath());
+        }
         loaded = true;
     }
 

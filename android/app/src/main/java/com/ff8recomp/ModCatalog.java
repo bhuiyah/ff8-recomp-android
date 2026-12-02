@@ -71,7 +71,9 @@ final class ModCatalog {
 
     final File dir;
     final List<Subscription> subs = new ArrayList<>();
-    final List<Mod> mods = new ArrayList<>();
+    /** Replaced whole, never changed in place: refresh() runs on a background thread while the
+     *  Mods page reads it (GitHub #27: a ConcurrentModificationException closed the launcher). */
+    volatile List<Mod> mods = Collections.emptyList();
     final Map<String, Installed> installed = new LinkedHashMap<>();   // by catalog ID (lowercase)
     private final File subsFile, installedFile;
 
@@ -209,9 +211,9 @@ final class ModCatalog {
                 if (had == null || m.version > had.version || (m.version == had.version && m.metaVersion > had.metaVersion)) byId.put(k, m);
             }
         }
-        mods.clear();
-        mods.addAll(byId.values());
-        Collections.sort(mods, (a, b) -> a.name.compareToIgnoreCase(b.name));
+        List<Mod> all = new ArrayList<>(byId.values());
+        Collections.sort(all, (a, b) -> a.name.compareToIgnoreCase(b.name));
+        mods = Collections.unmodifiableList(all);
     }
 
     static void parse(byte[] xml, String catalogName, List<Mod> out) throws Exception {

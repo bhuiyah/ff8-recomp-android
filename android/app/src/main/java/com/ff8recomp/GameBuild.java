@@ -127,9 +127,99 @@ final class GameBuild {
         deleteTree(b.work);
         b.lib.delete();
         b.stampFile().delete();
+        b.tailFile().delete();
     }
 
     private File stampFile() { return new File(lib.getParentFile(), "libff8-" + edition + ".stamp"); }
+
+    /** Where the linked library has the top of the game's memory (tailDelta, hex), next to it. */
+    File tailFile() { return new File(lib.getParentFile(), "libff8-" + edition + ".tail"); }
+
+    // ------------------------------------------------------------------ where the game's memory goes
+    /* The program's memory from 0x01F9DC40 up (zero-filled .bss) lives tailDelta higher
+     * (src/host/game_image.h, GitHub #2): usually at 0x6B11D000-0x6B9AB000. A Retroid Pocket
+     * Classic (Android 14, #27) has ART's large object space over that, so the game stopped as it
+     * started. The Java heap's spaces are mapped by the zygote, so this process's
+     * /proc/self/maps shows them as the game's process will have them: where the usual place is
+     * taken, the build picks a free one, lifts the game for it (tools/tail_reloc.py,
+     * FF8_TAIL_DELTA) and the library learns it as it loads (GameActivity, ff8_tail.c). */
+    static final int TAIL_USUAL = 0x69180000;
+    private static final long TAIL_LO = 0x01F9D000L, TAIL_END = 0x0282B000L, TAIL_MARGIN = 0x100000L;
+
+    /** Test: FF8_SIMULATE_TAIL_TAKEN=1 in files/env.txt: the usual place counts as taken (here,
+     *  and in the game's process, ff8_tail.c). */
+    static boolean simulateTailTaken(Context ctx) {
+        for (String l : readText(new File(Storage.root(ctx), "env.txt")).split("\n"))
+            if (l.trim().equals("FF8_SIMULATE_TAIL_TAKEN=1")) return true;
+        return false;
+    }
+
+    /** The ranges mapped below 2 GB, in address order, or null. */
+    private List<long[]> lowMappings() {
+        List<long[]> t = new ArrayList<>();
+        try (BufferedReader r = new BufferedReader(new InputStreamReader(new FileInputStream("/proc/self/maps")))) {
+            for (String l; (l = r.readLine()) != null; ) {
+                int dash = l.indexOf('-'), sp = l.indexOf(' ');
+                if (dash <= 0 || sp <= dash) continue;
+                long a = Long.parseLong(l.substring(0, dash), 16), b = Long.parseLong(l.substring(dash + 1, sp), 16);
+                if (a < 0x80000000L) t.add(new long[] { a, b });
+            }
+        } catch (IOException | NumberFormatException e) {
+            return null;
+        }
+        if (simulateTailTaken(ctx)) t.add(new long[] { TAIL_LO + TAIL_USUAL, TAIL_END + TAIL_USUAL });
+        t.sort((x, y) -> Long.compare(x[0], y[0]));
+        return t;
+    }
+
+    private static boolean tailFits(List<long[]> t, long d) {
+        long lo = TAIL_LO + d - TAIL_MARGIN, hi = TAIL_END + d + TAIL_MARGIN;
+        for (long[] m : t) if (m[0] < hi && m[1] > lo) return false;
+        return true;
+    }
+
+    /** The tail's place for this device: the last build's while it is free, else the usual one,
+     *  else the highest free place above the guest heap's usual range, then below it, then in it
+     *  (ff8_boot.c moves the heap off it). Below 0x7EF00000: FFNx's moved block and win32hle's
+     *  shims are above (ffnx_guest_static.cpp). */
+    int chooseTailDelta(int prev) {
+        List<long[]> t = lowMappings();
+        if (t == null) return prev;
+        if (tailFits(t, prev & 0xFFFFFFFFL)) return prev;
+        if (tailFits(t, TAIL_USUAL)) return TAIL_USUAL;
+        final long[][] ranges = { { 0x6B010000L, 0x7EF00000L }, { 0x03000000L, 0x33000000L }, { 0x33000000L, 0x6B010000L } };
+        for (long[] r : ranges) {
+            List<long[]> gaps = new ArrayList<>();   // the gaps in r, in address order
+            long at = r[0];
+            for (long[] m : t) {
+                if (m[1] <= at) continue;
+                if (m[0] >= r[1]) break;
+                if (m[0] > at) gaps.add(new long[] { at, m[0] });
+                at = Math.max(at, m[1]);
+            }
+            if (at < r[1]) gaps.add(new long[] { at, r[1] });
+            for (int i = gaps.size() - 1; i >= 0; i--) {   // the highest first
+                long d = (gaps.get(i)[1] - TAIL_MARGIN - TAIL_END) & ~0xFFFFL;
+                if (d > 0 && TAIL_LO + d - TAIL_MARGIN >= gaps.get(i)[0] && tailFits(t, d)) return (int) d;
+            }
+        }
+        return TAIL_USUAL;   // nowhere: the game says what is in the way (ff8_tail.c)
+    }
+
+    /** The tail delta a stamp's lift field names ("<lift>@<delta hex>"; none: the usual). */
+    private static int stampedDelta(String liftField) {
+        int at = liftField.indexOf('@');
+        if (at < 0) return TAIL_USUAL;
+        try { return (int) Long.parseLong(liftField.substring(at + 1), 16); } catch (NumberFormatException e) { return TAIL_USUAL; }
+    }
+
+    private static String liftBase(String liftField) {
+        int at = liftField.indexOf('@');
+        return at < 0 ? liftField : liftField.substring(0, at);
+    }
+
+    /** The place the build lifts and links for (run() picks it). */
+    private int tailDelta = TAIL_USUAL;
 
     /**
      * Builds the edition Play starts, then the other one when it is here and not built (an app
@@ -172,7 +262,8 @@ final class GameBuild {
      *  version): kit version -> its lift version. */
     private static final java.util.Map<String, String> LEGACY_LIFT = java.util.Map.of(
             "78bd54ab776e925f", "4fccebb48f648461",     // 0.1.0, 0.1.1
-            "649a801537249bde", "3527d294d7b85123");           // 1.1.12: run_lift.py --resume, the same C
+            "649a801537249bde", "3527d294d7b85123",            // 1.1.12: run_lift.py --resume, the same C
+            "68cb73465600e7d3", "ceb2eb57fd6ff700");           // 0.4.7: tail_reloc.py takes FF8_TAIL_DELTA (#27), the same C at the usual place
 
     /** The game is built for this APK's kit (or a dev APK bundles libff8.so itself). */
     boolean built() {
@@ -186,7 +277,7 @@ final class GameBuild {
         if (built() || !new File(work, "lifted").isFile() || gen.isDirectory()) return false;
         String[] o = readText(new File(work, "stamp")).split(" ", 2);
         String lift = liftVersion();
-        return o.length == 2 && (lift.equals(o[0]) || lift.equals(LEGACY_LIFT.get(o[0])))
+        return o.length == 2 && (lift.equals(liftBase(o[0])) || lift.equals(LEGACY_LIFT.get(o[0])))
                 && o[1].trim().equals(GameInstall.ED_REMASTERED.equals(edition) ? REMASTER_SHA1 : EXE_SHA1);
     }
 
@@ -219,10 +310,14 @@ final class GameBuild {
 
             unpackKit(ver);
 
-            String lift = liftVersion();
-            String stamp = lift + " " + sha;
             String old = readText(new File(work, "stamp"));
             String[] o = old.split(" ", 2);
+            tailDelta = chooseTailDelta(stampedDelta(o[0]));
+            if (tailDelta != TAIL_USUAL)
+                lw.println(String.format("game memory top at 0x%08X: 0x%08X is taken on this device (#27)",
+                        TAIL_LO + (tailDelta & 0xFFFFFFFFL), TAIL_LO + TAIL_USUAL));
+            String lift = liftVersion() + (tailDelta == TAIL_USUAL ? "" : String.format("@%08x", tailDelta));
+            String stamp = lift + " " + sha;
             boolean same = stamp.equals(old)
                     || (o.length == 2 && o[1].equals(sha) && lift.equals(LEGACY_LIFT.get(o[0])));
             lw.println("lift " + lift + (same ? " (lifted objects kept)" : " (lifting from the start)"));
@@ -382,6 +477,7 @@ final class GameBuild {
         e.put("LD_LIBRARY_PATH", nativeDir);
         e.put("HOME", work.getPath());
         e.put("TMPDIR", ctx.getCacheDir().getPath());
+        if (tailDelta != TAIL_USUAL) e.put("FF8_TAIL_DELTA", String.format("0x%08x", tailDelta));   // tools/tail_reloc.py
         if (env != null) for (String kv : env) { int i = kv.indexOf('='); e.put(kv.substring(0, i), kv.substring(i + 1)); }
         return pb;
     }
@@ -762,6 +858,7 @@ final class GameBuild {
         File stampF = stampFile();
         stampF.delete();
         lib.delete();
+        writeText(tailFile(), String.format("0x%08x", tailDelta));   // GameActivity passes it to the library
         if (!out.renameTo(lib)) throw new IOException("cannot install libff8.so");
         lib.setWritable(false);
         writeText(stampF, ver);

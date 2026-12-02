@@ -21,6 +21,7 @@
  */
 #define _GNU_SOURCE
 #include "game_image.h"
+#include "game_tail.h"   /* where the top of the game's memory is on this device (#27) */
 #include <errno.h>
 #include <pthread.h>
 #include <stdint.h>
@@ -140,6 +141,8 @@ static void ss_config(char *out, unsigned n) {
     const uint32_t st = ffnx_guest_static_base();
     l = strlen(out);
     if (st != FFNX_STATIC_LO && l < n) snprintf(out + l, n - l, ", FFNx block at 0x%08X", st);
+    l = strlen(out);
+    if (GAME_TAIL_DELTA != GAME_TAIL_DELTA_USUAL && l < n) snprintf(out + l, n - l, ", game memory top at 0x%08X", GAME_TAIL_LO);   /* #27 */
 }
 static void notify(const char *msg) { fprintf(stderr, "[savestate] %s\n", msg); fflush(stderr); ff7_ss_notify(msg); }
 
@@ -200,7 +203,7 @@ static int capture(buf_t *b) {
     c.fp_top = g_fp_top; c.fpu_cw = g_fpu_cw; c.fs_base = g_fs_base; c.gs_base = g_gs_base;
     c.host_depth = host_depth();
     if (rec(b, R_CPU, &c, sizeof c)) return -1;
-    char cfg[96];
+    char cfg[160];
     ss_config(cfg, sizeof cfg);
     if (rec(b, R_CONFIG, cfg, (uint32_t)strlen(cfg))) return -1;
 
@@ -292,8 +295,8 @@ static int check(const uint8_t *p, size_t n, const char **why) {
         if (id == R_CONFIG) {
             have_config = 1;
             /* loading under other frame-rate / widescreen settings crashes the game */
-            static char msg[200];
-            char now[96];
+            static char msg[320];
+            char now[160];
             ss_config(now, sizeof now);
             if (len != strlen(now) || memcmp(p + at + 8, now, len)) {
                 snprintf(msg, sizeof msg, "saved with other graphics settings (%.*s; now %s)", (int)(len < 64 ? len : 64), (const char *)(p + at + 8), now);
