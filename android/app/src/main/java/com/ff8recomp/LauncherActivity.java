@@ -1981,6 +1981,15 @@ public class LauncherActivity extends Activity {
             swapBox.setChecked(prefs.getBoolean("swap_screens", false));
             swapBox.setOnCheckedChangeListener((b, on) -> prefs.edit().putBoolean("swap_screens", on).apply());
             col.addView(swapBox);
+            CheckBox pipBox = new CheckBox(this);   // FF7Recomp #106
+            pipBox.setText("Picture-in-picture\nWhen you switch to another app (Home or Recents), the game keeps playing in a small "
+                    + "window on top instead of going to the background, where Android may close it when memory runs low. "
+                    + "Tap the window to bring the game back");
+            pipBox.setTextColor(TEXT);
+            pipBox.setTextSize(16);
+            pipBox.setChecked(prefs.getBoolean("pip", false));
+            pipBox.setOnCheckedChangeListener((b, on) -> prefs.edit().putBoolean("pip", on).apply());
+            col.addView(pipBox);
             RadioGroup or = new RadioGroup(this);
             String[][] orientations = {
                 { "0", "Landscape", "The game fills the screen" },
@@ -2217,7 +2226,69 @@ public class LauncherActivity extends Activity {
                     .setNegativeButton("Cancel", null)
                     .show());
         }));
+        CheckBox refresh = new CheckBox(this);   // FF7Recomp #106
+        refresh.setText("Clear it after updates\nAfter an app update the mod cache and the app's cache are emptied, "
+                + "and a mod's unpacked files are deleted when the mod is updated or replaced");
+        refresh.setTextColor(TEXT);
+        refresh.setTextSize(16);
+        refresh.setChecked(prefs.getBoolean("cache_refresh", true));
+        refresh.setOnCheckedChangeListener((b, on) -> prefs.edit().putBoolean("cache_refresh", on).apply());
+        col.addView(refresh);
         return col;
+    }
+
+    /** FF7Recomp #106: caches made by an older app or from an older copy of a mod are not reused.
+     *  After an app update the mod cache and the app's cache folder (unpacked mod files, menu
+     *  sounds, guide and report files) are emptied; when a mod's file changes (updated from the
+     *  catalog, replaced or added by hand) its own unpacked files are deleted. The pipeline cache
+     *  is kept: its entries are keyed by the shaders' contents and checked by the driver, so a
+     *  changed shader never reuses an old one. Runs at Play, before the game opens the cache. */
+    private void refreshCaches() {
+        if (!prefs.getBoolean("cache_refresh", true) || TestControl.gamePid(this) > 0 || GameBuild.running) return;
+        File cache = modCache(), stampsFile = new File(install.files, "modcache.stamps");
+        long ver = 0;
+        try { ver = appVersionCode(); } catch (Exception ignored) { }
+        if (prefs.getLong("cache_app_version", -1) != ver) {
+            long n = (cache.exists() ? Storage.size(cache) : 0);
+            ModDownloader.deleteTree(cache);
+            File[] kids = getCacheDir().listFiles();
+            if (kids != null) for (File k : kids)
+                if (!k.getName().equals("update")) { n += Storage.size(k); ModDownloader.deleteTree(k); }   // update: Updater's download
+            prefs.edit().putLong("cache_app_version", ver).apply();
+            android.util.Log.i("FF8Launcher", "app updated: caches cleared (" + ModDownloader.human(n) + ")");
+        }
+        java.util.Map<String, String> old = new java.util.HashMap<>();
+        if (stampsFile.isFile()) {
+            try {
+                for (String line : new String(java.nio.file.Files.readAllBytes(stampsFile.toPath()), java.nio.charset.StandardCharsets.UTF_8).split("\n")) {
+                    int t = line.indexOf('\t');
+                    if (t > 0) old.put(line.substring(0, t), line.substring(t + 1));
+                }
+            } catch (Exception ignored) { }
+        }
+        StringBuilder now = new StringBuilder();
+        File modFiles = new File(getCacheDir(), "modfiles");
+        for (ModLibrary.Mod m : library.mods) {
+            File f = new File(library.dir, m.file);
+            if (!f.exists()) continue;
+            String key = cacheName(m.file), st = ModLibrary.stamp(f), was = old.get(key);
+            now.append(key).append('\t').append(st).append('\n');
+            if (was != null && !was.equals(st)) {
+                ModDownloader.deleteTree(new File(cache, key));
+                ModDownloader.deleteTree(new File(modFiles, key));
+                android.util.Log.i("FF8Launcher", "mod changed: " + m.file + ", its cached files cleared");
+            } else if (was == null && stampsFile.isFile()) {
+                ModDownloader.deleteTree(new File(cache, key));   // new here: nothing older under its name
+                ModDownloader.deleteTree(new File(modFiles, key));
+            }
+        }
+        try (java.io.OutputStream o = new java.io.FileOutputStream(stampsFile)) {
+            o.write(now.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        } catch (Exception e) { android.util.Log.w("FF8Launcher", "modcache.stamps: " + e); }
+    }
+
+    private long appVersionCode() throws Exception {
+        return getPackageManager().getPackageInfo(getPackageName(), 0).getLongVersionCode();
     }
 
     private static String fpsName(int mode) {
@@ -3176,6 +3247,7 @@ public class LauncherActivity extends Activity {
             install.fillHeight = aspect == 4;   // 4: FFNx renders 4:3 with battles at full height (#14)
             install.writeFfnxToml(fpsMode(), boosterSpeed() > 1, aspect == 3 ? 2 : aspect == 4 ? 0 : aspect, prefs.getBoolean("show_fps", false), library.mods,
                                   renderScaleCap());
+            refreshCaches();                                                   // FF7Recomp #106
             install.writeQuickboot(quickbootOverride != null ? quickbootOverride : quickboot());
             // the boosters and controller extras that are off (FF8: not yet) start neutral: 1x speed,
             // random battles on, no battle enhancement, no save anywhere, 1x gil / EXP / AP, no
@@ -3214,6 +3286,7 @@ public class LauncherActivity extends Activity {
                     .putExtra("battle_menu_hide", prefs.getBoolean("battle_menu_hide", true))
                     .putExtra("crt_filter", prefs.getBoolean("crt_filter", false))
                     .putExtra("aspect", prefs.getInt("aspect", 2))
+                    .putExtra("pip", prefs.getBoolean("pip", false))   // FF7Recomp #106
                     .putExtra("fps", fpsMode()), gameDisplayOptions()));
             return null;
         });
