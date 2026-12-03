@@ -35,7 +35,7 @@ bottom screen is the companion.
 | **Game files**: import, rebuild, or repair from Steam | **Settings**: frame rate, performance, display and language |
 
 <p align="center"><img src="docs/images/crt-filter.jpg" alt="The CRT filter on the Balamb Garden hall: scanlines and a phosphor mask over the game"><br>
-<b>CRT filter</b> (Settings, Display): scanlines and a phosphor mask, at full size so the lines show</p>
+<b>CRT filter</b> (Settings, Display) in four styles: Classic (light scanlines and a stripe mask), Curved TV, Sharp monitor and Soft TV (beams on 240 lines, a shadow mask or aperture grille, after Timothy Lottes' public-domain CRT shader); shown here at full size so the lines show</p>
 
 ## Made with AI
 

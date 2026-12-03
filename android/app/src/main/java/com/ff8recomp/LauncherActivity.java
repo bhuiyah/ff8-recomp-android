@@ -2030,8 +2030,34 @@ public class LauncherActivity extends Activity {
         crt.setTextColor(TEXT);
         crt.setTextSize(16);
         crt.setChecked(prefs.getBoolean("crt_filter", false));
-        crt.setOnCheckedChangeListener((b, on) -> prefs.edit().putBoolean("crt_filter", on).apply());
         col.addView(crt);
+        // FF7Recomp #114: the CRT filter's style (FFNx crt_style; the post shaders in tools/ffnx_edit_android.py)
+        RadioGroup crtStyles = new RadioGroup(this);
+        crtStyles.setPadding(dp(32), 0, 0, 0);
+        String[][] crtStyleNames = {
+            { "0", "Classic", "Light scanlines and a stripe mask over the sharp picture" },
+            { "1", "Curved TV", "A rounded tube: soft beams on 240 lines, a shadow mask and curved edges" },
+            { "2", "Sharp monitor", "A flat studio monitor: crisp, dark scanlines and an aperture grille" },
+            { "3", "Soft TV", "A blurrier home TV: wide beams, a gentle mask and a slight curve" },
+        };
+        int curStyle = prefs.getInt("crt_style", 0);
+        for (String[] a : crtStyleNames) {
+            RadioButton rb = new RadioButton(this);
+            rb.setId(View.generateViewId());
+            rb.setText(a[1] + "\n" + a[2]);
+            rb.setTextColor(TEXT);
+            rb.setTextSize(15);
+            final int v = Integer.parseInt(a[0]);
+            rb.setOnClickListener(x -> prefs.edit().putInt("crt_style", v).apply());
+            crtStyles.addView(rb);
+            if (v == curStyle) rb.setChecked(true);
+        }
+        crtStyles.setVisibility(crt.isChecked() ? View.VISIBLE : View.GONE);
+        crt.setOnCheckedChangeListener((b, on) -> {
+            prefs.edit().putBoolean("crt_filter", on).apply();
+            crtStyles.setVisibility(on ? View.VISIBLE : View.GONE);
+        });
+        col.addView(crtStyles);
         col.addView(space(16));
         frameGenSection(col);
         col.addView(space(16));
@@ -3417,6 +3443,7 @@ public class LauncherActivity extends Activity {
                 cloudAfterGame = true;
             }
             install.crtFilter = prefs.getBoolean("crt_filter", false);
+            install.crtStyle = prefs.getInt("crt_style", 0);
             FrameGen.write(install.files, prefs.getBoolean("framegen", false) && FrameGen.dll(install.files).isFile());
             install.analogControls = FF7_CONTROLLER_EXTRAS && prefs.getBoolean("analog_controls", false);
             install.resolutionScale = prefs.getInt("resolution", 0);
