@@ -49,7 +49,7 @@ public class CompanionView extends View {
     private static native void nativeBattleTap(float x, float y);
     private static native void nativeBattleBack();
 
-    private static final int CMD_SPEED = 1, CMD_SAVE = 2, CMD_LOAD = 3, CMD_BATTLES = 4, CMD_BPLUS = 5;   // companion.cpp / boosters.cpp
+    private static final int CMD_SPEED = 1, CMD_SAVE = 2, CMD_LOAD = 3, CMD_BATTLES = 4, CMD_BPLUS = 5, CMD_FPS = 6;   // companion.cpp / boosters.cpp
     private static final int PAD_Y = 0x8000;   // Triangle: the game's main menu
 
     // FF7's menu colours
@@ -83,6 +83,7 @@ public class CompanionView extends View {
         new Button("Speed", "⏩", CMD_SPEED, 0),          // game boosters (docs/ROADMAP.md M8)
         new Button("Battles", "🛡", CMD_BATTLES, 0),
         new Button("Battle+", "✚", CMD_BPLUS, 0),
+        new Button("Battle FPS", "🎞", CMD_FPS, 0),      // FF8 (#25): Original speed <-> Fast battles
     };
     private Button pressed;
     // Settings > Screen > Second screen buttons (requested in the comments): off, the panels
@@ -1128,10 +1129,12 @@ public class CompanionView extends View {
     private void drawDeck(Canvas c, float W, float u, float pad, float deckT, float deckH, boolean battle) {
         if (!deck) return;
         float gap = 12 * u;
-        // FF8 has no Battle+ (FF7's battle boosters): its box stays empty, so it takes no taps
+        // FF8 has no Battle+ (FF7's battle boosters): its box stays empty, so it takes no taps. In its
+        // place FF8 has Battle FPS (#25), when the game started in Original speed (1) or Fast battles (2).
         List<Button> shown = new ArrayList<>();
+        int fps = state.optInt("fpsmode", -1);
         for (Button b : buttons) {
-            if (ff8() && b.cmd == CMD_BPLUS) b.box.setEmpty();
+            if (ff8() ? b.cmd == CMD_BPLUS || (b.cmd == CMD_FPS && fps != 1 && fps != 2) : b.cmd == CMD_FPS) b.box.setEmpty();
             else shown.add(b);
         }
         int rows = narrow() ? 2 : 1, per = (shown.size() + rows - 1) / rows;
@@ -1142,7 +1145,8 @@ public class CompanionView extends View {
             b.box.set(l, top, l + bw, top + bh);
             boolean on = (b.cmd == CMD_SPEED && state.optInt("speed", 1) > 1)
                     || (b.cmd == CMD_BATTLES && state.optInt("noenc") == 1)
-                    || (b.cmd == CMD_BPLUS && state.optInt("bplus") == 1);
+                    || (b.cmd == CMD_BPLUS && state.optInt("bplus") == 1)
+                    || (b.cmd == CMD_FPS && fps == 2);
             button(c, b.box, on);
             if (b == pressed) {
                 fill.setColor(0x55FFFFFF);
@@ -1151,6 +1155,7 @@ public class CompanionView extends View {
             String t = (battle && b.pad == PAD_Y) ? "Back" : b.label;
             if (b.cmd == CMD_SPEED && state.optInt("speed", 1) > 1) t = "Speed " + speedText(state) + "×";
             else if (b.cmd == CMD_BATTLES && state.optInt("noenc") == 1) t = "No battles";
+            else if (b.cmd == CMD_FPS) t = fps == 2 ? "Battles 30 FPS" : "Battles 15 FPS";
             emoji.setTextSize(30 * u);
             emoji.setColor(WHITE);
             c.drawText(b.icon, b.box.centerX(), b.box.top + bh * 0.40f, emoji);

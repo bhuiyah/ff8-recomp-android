@@ -230,6 +230,23 @@ extern "C" void ff8_boosters_speed_button() {
     std::fprintf(stderr, "[boosters] FF8 speed button (%d): %.2fx -> %.2fx\n", g_ff8_speed_steps, now, next);
 }
 
+// FF8 (GitHub #25): Original speed (battles at 15) <-> Fast battles (30) during play. FFNx's FF8
+// limiter (ff8_limit_fps) reads ff8_fps_limiter every frame, and these two modes differ only in
+// the battle rate. As shipped (0) installs no limiter and 60 FPS (3) is set up at start: those
+// stay launcher-only. For this run only; the launcher's setting is what the next start uses.
+// From L3 then A (gamehacks.cpp, tools/ffnx_edit_ff8.py) and the bottom screen (companion.cpp 6).
+void ff8_boosters_frame_rate_toggle() {
+    if (ff8_fps_limiter != FPS_LIMITER_DEFAULT && ff8_fps_limiter != FPS_LIMITER_30FPS) {
+        show_popup_msg(TEXTCOLOR_LIGHT_BLUE, "Frame rate: change it in the launcher");
+        return;
+    }
+    ff8_fps_limiter = ff8_fps_limiter == FPS_LIMITER_DEFAULT ? FPS_LIMITER_30FPS : FPS_LIMITER_DEFAULT;
+    show_popup_msg(TEXTCOLOR_LIGHT_BLUE, ff8_fps_limiter == FPS_LIMITER_30FPS ? "Frame rate: Fast battles (30 FPS)"
+                                                                              : "Frame rate: Original speed (battles at 15)");
+    std::fprintf(stderr, "[boosters] FF8 frame rate -> %ld\n", ff8_fps_limiter);
+}
+extern "C" void ff8_boosters_frame_rate_command() { ff8_boosters_frame_rate_toggle(); }
+
 void GameHacks::companionSetBattles(bool on) {
     battle_wanted = on;
     show_popup_msg(TEXTCOLOR_LIGHT_BLUE, "Random battles: %s", on ? "ON" : "OFF");

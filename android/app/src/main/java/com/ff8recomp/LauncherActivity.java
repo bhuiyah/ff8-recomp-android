@@ -1846,7 +1846,9 @@ public class LauncherActivity extends Activity {
         // FF8 (FFNx ff8_fps_limiter): Original, Default, 30 FPS battles, 60 FPS. FF7's 5 (60 FPS
         // with battles at 30, #64) and 4 (120 FPS) do not exist for FF8.
         col.addView(text("FF8 counts its frames: battles are made for 15 a second and the rest for 30, and more of them "
-                + "would play the game faster. For smooth motion at the right speed, use Frame generation below.", 14, DIM));
+                + "would play the game faster. For smooth motion at the right speed, use Frame generation below. In the game, L3 "
+                + "then A, or the second screen's Battle FPS button, switches between Original speed and Fast battles (until "
+                + "the game closes).", 14, DIM));
         for (int mode : new int[] { 1, 0, 2, 3 }) {
             RadioButton rb = new RadioButton(this);
             rb.setId(View.generateViewId());
@@ -2212,7 +2214,7 @@ public class LauncherActivity extends Activity {
             col.addView(space(16));
             col.addView(heading("Controller"));
             col.addView(text("In the game: press L3 (click the left stick), then R1 or L1 for faster or slower, L2 or R2 to switch that "
-                    + "speed on and off, Y for random battles on or off, X to skip a movie. Faster needs a Frame rate other than "
+                    + "speed on and off, Y for random battles on or off, A for battles at 15 or 30 FPS, X to skip a movie. Faster needs a Frame rate other than "
                     + "Original, and is limited by the screen's refresh rate. Select+Left / Right change the save-state slot; Select+Start "
                     + "held for a second leaves the game. On-screen controls: switch on the L3 button in Size and layout.", 14, DIM));
             TextView keyLabel = new TextView(this);   // FF7Recomp #87

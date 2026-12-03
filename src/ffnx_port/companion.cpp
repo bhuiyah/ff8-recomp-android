@@ -264,6 +264,7 @@ extern "C" void ff7_boosters_frame();                           // boosters.cpp
 extern "C" void ff8_boosters_frame();
 extern "C" void ff8_bm_tick();                                  // battle_menu_ff8.cpp: the touch battle menu
 extern "C" void ff8_boosters_speed_button();
+extern "C" void ff8_boosters_frame_rate_command();               // FF8 #25: Original speed <-> Fast battles
 extern "C" void ff7_achievements_frame();                       // achievements.cpp
 extern "C" unsigned ff7_achievements_last(char *title, unsigned size, unsigned *points);
 extern "C" void ff7_boosters_command(int cmd);
@@ -386,7 +387,7 @@ std::string build_snapshot() {
 }  // namespace
 
 // Commands: 1 speed 1x/2x/3x, 2 save state (current slot), 3 load it, 4 random battles on/off,
-// 5 battle enhancement on/off (boosters.cpp).
+// 5 battle enhancement on/off (boosters.cpp), 6 FF8's frame rate Original speed <-> Fast battles (#25).
 std::string ff8_companion_snapshot();                           // companion_ff8.cpp
 
 extern "C" void ff7_companion_frame() {
@@ -399,6 +400,7 @@ extern "C" void ff7_companion_frame() {
         case 4: gamehacks.companionSetBattles(!gamehacks.companionBattlesWanted()); break;   // FFNx's battle toggle (ff8_opengl.cpp)
         case 2: ff7_savestate_request(0, "current"); break;
         case 3: ff7_savestate_request(1, "current"); break;
+        case 6: ff8_boosters_frame_rate_command(); break;   // Original speed <-> Fast battles (#25, boosters.cpp)
         default: break;
         }
         static auto last8 = std::chrono::steady_clock::time_point{};

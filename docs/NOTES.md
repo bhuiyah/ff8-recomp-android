@@ -586,3 +586,13 @@ repository.
   entries byte-identical, emptied folders removed); in the app with an adb-pushed .iro (shell-owned; the .iro
   path replaced it fine): plan 8 files, trim, trimmed.json written, ✂ on the row, options locked and no Trim…,
   Remove cleared trimmed.json.
+
+## 2026-12-03 Frame rate switch during play (0.4.11; GitHub #25)
+- FFNx's FF8 limiter (ff8_limit_fps, ff8_opengl.cpp) reads ff8_fps_limiter every frame, and Original speed (1)
+  and Fast battles (2) differ only in the battle rate (15 or 30). boosters.cpp ff8_boosters_frame_rate_toggle
+  flips 1 <-> 2 and shows a popup. As shipped (0) installs no limiter and 60 FPS (3) sets up at start: in those
+  it only says to use the launcher. The switch lasts until the game closes; the launcher's setting is unchanged.
+- Controller: L3 then A (FF7Recomp's battle enhancement slot, unused in FF8; gamehacks.cpp edit in
+  tools/ffnx_edit_ff8.py, applied by hand). Bottom screen: "Battle FPS" in Battle+'s place (companion command 6),
+  shown when the snapshot's fpsmode is 1 or 2, lit at 30.
+- Not done: a Thor test (Thor flat on 2026-12-03); FF7/FF9 parity.

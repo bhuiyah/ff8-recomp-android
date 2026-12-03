@@ -587,3 +587,13 @@ FF8_EDITS += [
      '\tcurrent_block_data_start = (uint8_t *)uintptr_t(in[3]);\n}\n\n'
      'void uv_patch_init()\n{\n'),
 ]
+
+# GitHub #25: L3 then A (FF7Recomp's battle enhancement) switches FF8's frame rate between Original speed and
+# Fast battles during play (src/ffnx_port/boosters.cpp). Applied by hand.
+FF8_EDITS += [
+    ('gamehacks.cpp',
+     '\t\t\t\textern void ff7_boosters_toggle_battle();\n\t\t\t\tff7_boosters_toggle_battle();\n',
+     '\t\t\t\textern void ff7_boosters_toggle_battle();\n'
+     '\t\t\t\textern void ff8_boosters_frame_rate_toggle();   // FF8Recomp (#25): Original speed <-> Fast battles\n'
+     '\t\t\t\tif (ff8) ff8_boosters_frame_rate_toggle(); else ff7_boosters_toggle_battle();\n'),
+]
