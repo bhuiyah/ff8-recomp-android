@@ -3294,6 +3294,9 @@ public class LauncherActivity extends Activity {
                     + "none of yours are overwritten.", 13, DIM));
         }
         col.addView(space(10));
+        saveFilesSection(col);
+        col.addView(space(10));
+        col.addView(heading("Save state slots"));
         int cur = states.current();
         for (int n = 1; n <= SaveStates.SLOTS; n++) {
             SaveStates.Slot sl = states.read(n);
@@ -3321,6 +3324,65 @@ public class LauncherActivity extends Activity {
             col.addView(r);
         }
         return scroll(col);
+    }
+
+    /** The game's saves (Slot 1 / Slot 2, saves 01-30 in Continue): move one to another place, or delete it. */
+    private void saveFilesSection(LinearLayout col) {
+        final File dir = new File(install.game, "save/user_0");
+        col.addView(heading("Save files"));
+        col.addView(text("The saves the game's Continue menu shows (Slot 1 and Slot 2, 30 saves each). Move puts one "
+                + "in another place, swapping the two when that place is in use; Delete removes one (its last "
+                + "deleted copy is kept in save-trash).", 13, DIM));
+        boolean any = false;
+        for (int s = 1; s <= SaveFiles.SLOTS; s++) {
+            for (int n = 1; n <= SaveFiles.SAVES; n++) {
+                String d = SaveFiles.describe(dir, s, n);
+                if (d == null) continue;
+                any = true;
+                final int ks = s, kn = n;
+                final String name = SaveFiles.label(s, n);
+                LinearLayout info = column();
+                info.addView(text(name, smallScreen ? 16 : 18, TEXT));
+                info.addView(text(d, 13, DIM));
+                ViewGroup bs = buttonRow();
+                bs.addView(small("Move…", v -> moveSaveFile(dir, ks, kn)));
+                bs.addView(small("Delete", v -> ff(new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                        .setMessage("Delete " + name + " (" + d + ")?")
+                        .setPositiveButton("Delete", (dl, w) -> {
+                            try { SaveFiles.delete(dir, ks, kn, new File(install.files, "save-trash")); }
+                            catch (Exception e) { toastDialog("Could not delete " + name + ": " + e.getMessage()); }
+                            refresh();
+                        })
+                        .setNegativeButton("Cancel", null)
+                        .show())));
+                LinearLayout r = details(info, bs);
+                r.setPadding(0, dp(6), 0, dp(6));
+                col.addView(r);
+            }
+        }
+        if (!any) col.addView(text("No saves yet.", 14, DIM));
+    }
+
+    private void moveSaveFile(File dir, int fromSlot, int from) {
+        int total = SaveFiles.SLOTS * SaveFiles.SAVES - 1;
+        String[] items = new String[total];
+        int[][] to = new int[total][];
+        int i = 0;
+        for (int s = 1; s <= SaveFiles.SLOTS; s++)
+            for (int n = 1; n <= SaveFiles.SAVES; n++) {
+                if (s == fromSlot && n == from) continue;
+                to[i] = new int[] { s, n };
+                items[i++] = SaveFiles.label(s, n) + (SaveFiles.file(dir, s, n).exists() ? "  (swap with it)" : "  (empty)");
+            }
+        ff(new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("Move " + SaveFiles.label(fromSlot, from) + " to")
+                .setItems(items, (d, w) -> {
+                    try { SaveFiles.move(dir, fromSlot, from, to[w][0], to[w][1]); }
+                    catch (Exception e) { toastDialog("Could not move " + SaveFiles.label(fromSlot, from) + ": " + e.getMessage()); }
+                    refresh();
+                })
+                .setNegativeButton("Cancel", null)
+                .show());
     }
 
     /** Play, resuming save-state slot n (this launch only; the Start setting is unchanged). */
