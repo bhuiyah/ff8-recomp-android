@@ -597,3 +597,22 @@ FF8_EDITS += [
      '\t\t\t\textern void ff8_boosters_frame_rate_toggle();   // FF8Recomp (#25): Original speed <-> Fast battles\n'
      '\t\t\t\tif (ff8) ff8_boosters_frame_rate_toggle(); else ff7_boosters_toggle_battle();\n'),
 ]
+
+# GitHub #29: a field movie's end. Field scripts wait for the movie's frame (field var 80, savemap current_frame, which
+# the game copies from get_movie_frame each field frame while the movie plays). The original player counted every
+# frame, so the last value the scripts saw was the camera data's frame count. FFNx's FFmpeg player follows the clock
+# and skips late frames, so a short movie could stop before the frames a script waits for were ever reported: Balamb
+# Garden 2F on disc 2 (bg2f_21, disc01_30: 119 frames, the script waits for 118) then kept control off for good.
+# When a field movie stops, the scripts now see at least its last frame, as with the original player. Applied by hand.
+FF8_EDITS += [
+    ('movies.cpp',
+     '\telse if(ff8_externals.movie_object->movie_intro_pak)\n\t\tret = ff8_stop_movie();\n\telse\n\t\tret = ff8_externals.sub_5304B0();\n',
+     '\telse if(ff8_externals.movie_object->movie_intro_pak)\n\t\tret = ff8_stop_movie();\n\telse\n\t{\n'
+     '\t\t// FF8Recomp (GitHub #29): field scripts saw every frame up to the last with the original player\n'
+     '\t\tuint32_t &script_frame = (*ff8_externals.savemap_field)->current_frame;\n'
+     '\t\tconst uint32_t last_frame = ff8_externals.movie_object->movie_total_frames;\n'
+     '\t\tif (script_frame < last_frame)\n\t\t{\n'
+     '\t\t\tffnx_info("movie: ended with field scripts at frame %u of %u, now %u\\n", script_frame, last_frame, last_frame);\n'
+     '\t\t\tscript_frame = last_frame;\n\t\t}\n'
+     '\t\tret = ff8_externals.sub_5304B0();\n\t}\n'),
+]

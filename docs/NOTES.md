@@ -596,3 +596,19 @@ repository.
   tools/ffnx_edit_ff8.py, applied by hand). Bottom screen: "Battle FPS" in Battle+'s place (companion command 6),
   shown when the snapshot's fpsmode is 1 or 2, lit at 30.
 - Not done: a Thor test (Thor flat on 2026-12-03); FF7/FF9 parity.
+
+## 2026-12-04 Field movie end soft-lock (0.4.14; GitHub #29)
+- Report (2013, Retroid Pocket 6, with and without mods): disc 2, Balamb Garden, leaving the classroom after saving
+  the students: the movie plays, then no control and the NPCs stop. bg2f_21's director plays MOVIE 30 (disc01_30,
+  Galbadia Garden ramming; camera data 119 frames) and polls field var 80 (savemap field header current_frame, which
+  update_field_entities 0x529FF0 copies from get_movie_frame while flag 0x1D9CEC9 bit 2 is set) for >= 1, 30 and 118
+  before MOVIESYNC / UCON. The movie's stop (sub_5304B0 -> sub_51F470) clears the flag, so var 80 keeps the last
+  value copied before the stop.
+- The original player counted every frame, so the scripts always saw the camera frame count. FFNx's FFmpeg player
+  follows the clock (and the port's catch-up skips late frames), so the frame number jumps: on the Thor (Remastered)
+  this movie stopped with the scripts at frame 116 of 119, the script never reached 118 and control stayed off.
+- Fix (FFNx movies.cpp ff8_update_movie_sample, tools/ffnx_edit_ff8.py "GitHub #29", applied by hand): when a field
+  movie stops, the scripts' frame is raised to the movie's last frame (movie_total_frames) if lower; FFNx.log
+  "movie: ended with field scripts at frame X of Y". Same idea as FFNx's own skip-movie path (0xFFFF).
+- Tested on the Thor (Remastered) with the reporter's save (classroom, bgroom_3): the movie ended at 116 of 119,
+  raised to 119, control came back and Squall walked on. 2013 not run (same movie camera data, same FFNx path).
