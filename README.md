@@ -74,7 +74,8 @@ and I would rather you know before you install it.
   code (`.hext`) work; mods that carry Windows DLLs are skipped.
 - Dual-screen devices (the Thor's lower screen): the party's HP, junctions, magic, GFs, items
   and Triple Triad cards, enemy HP in battles, and buttons for 2x speed, random battles off,
-  save states and the menu.
+  save states and the menu. In battle the HP goes on the top screen, over the battle, and the
+  lower screen is a touch battle menu (commands, lists and targets; More shows the panels).
 - One screen: the same panels below or beside the game, or over part of it with a small button
   over the game or a controller button (Start, L3 or R3).
 - EXP from battles: none (for low-level play), normal, 2x, 5x or 10x (Settings > Battles).

@@ -983,6 +983,9 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback {
         });
         gameFrame.addView(new BoosterIcons(this), new android.widget.FrameLayout.LayoutParams(
                 android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT));
+        // the battle's HP over the game while the touch battle menu has its windows (BattleHud)
+        gameFrame.addView(new BattleHud(this), new android.widget.FrameLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT));
         Haptics.setMode(getIntent().getIntExtra("touch_haptic", Haptics.SYSTEM));   // Vibrate when pressed (FF7Recomp #98)
         touchMode = getIntent().getIntExtra("touch_controls", 0);
         buttonMap = ButtonMap.read(getSharedPreferences("launcher", MODE_PRIVATE));
