@@ -55,7 +55,12 @@ bool g_enabled = true;
 constexpr float k_hide_y0 = 316.0f;
 constexpr uint16_t k_view_drop = 248;
 std::atomic<int64_t> g_bm_seen_ms{ 0 };
-bool g_hiding, g_drop;
+// Between turns (or a window the menu cannot show) only the party's HP / ATB list is left off: it is
+// on the top screen's BattleHud instead, for the whole battle. It sits at the band's right; the
+// left keeps what a Limit asks for there (Duel's moves, Shot's ammo, Slot, Renzokuken's trigger).
+constexpr float k_status_x0 = 340.0f;
+std::atomic<int64_t> g_status_seen_ms{ 0 };
+bool g_hiding, g_hiding_status, g_drop;
 bgfx::FrameBufferHandle g_drop_fb = BGFX_INVALID_HANDLE;
 
 int64_t now_ms() {
@@ -65,6 +70,7 @@ int64_t now_ms() {
 }  // namespace
 
 extern "C" void ff7_companion_battle_menu_shown() { g_bm_seen_ms.store(now_ms()); }
+extern "C" void ff8_companion_battle_status_hidden() { g_status_seen_ms.store(now_ms()); }
 
 
 // ---- touch on the battle windows ----------------------------------------------------------
@@ -232,7 +238,8 @@ void ffnx_companion_frame_begin() {
     g_wide_seen = false;
     g_drop = false;
     g_hiding = !g_active && m && m->driver_mode == MODE_BATTLE && now_ms() - g_bm_seen_ms.load() < 500;
-    if (g_hiding) {
+    g_hiding_status = !g_active && !g_hiding && m && m->driver_mode == MODE_BATTLE && now_ms() - g_status_seen_ms.load() < 500;
+    if (g_hiding || g_hiding_status) {
         if (!bgfx::isValid(g_drop_fb)) g_drop_fb = bgfx::createFrameBuffer(8, 8, bgfx::TextureFormat::BGRA8);
         bgfx::setViewFrameBuffer(k_view_drop, g_drop_fb);
         bgfx::setViewRect(k_view_drop, 0, 0, 8, 8);
@@ -279,11 +286,14 @@ void ffnx_companion_route_2d(const struct nvertex *v, uint32_t n) {
     if (!v || !n) return;
     if (n == 4) { if (ff8) track_hand_ff8(v); else track_hand(v); }
     if (!g_active) {
-        if (!g_hiding) return;
+        if (!g_hiding && !g_hiding_status) return;
         // only the windows: flat 2D (rhw 1). FF8 draws its battle ground pre-transformed too
         // (rhw near 0), and that stays.
         for (uint32_t i = 0; i < n; i++)
             if (v[i]._.y < k_hide_y0 - 0.5f || v[i].color.w < 0.5f) return;
+        if (g_hiding_status)                  // between turns: the HP / ATB list at the right only
+            for (uint32_t i = 0; i < n; i++)
+                if (v[i]._.x < k_status_x0) return;
         g_route = g_drop = true;              // a battle window: not on the top screen
         return;
     }

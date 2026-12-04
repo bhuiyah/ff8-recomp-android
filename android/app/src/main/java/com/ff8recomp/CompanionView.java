@@ -324,9 +324,12 @@ public class CompanionView extends View {
     protected void onDraw(Canvas c) {
         drawPanels(c);
         if (bmShown) {
-            if (battleMenuHideTop && bmCovers && isShown()) {
-                nativeBattleMenuShown();
-                bmDrawnAt = android.os.SystemClock.uptimeMillis();   // the top screen's BattleHud shows the HP
+            // the game's windows off the top screen while the menu shows what they would; at
+            // other times (between turns, a window the menu cannot show) only the HP / ATB list.
+            // Either way the top screen's BattleHud shows the HP, for the whole battle.
+            if (battleMenuHideTop && isShown()) {
+                if (bmCovers) nativeBattleMenuShown(); else nativeBattleStatusHidden();
+                bmDrawnAt = android.os.SystemClock.uptimeMillis();
             }
             postInvalidateDelayed(33);    // the hand's bob, the Limit flash (30 fps is plenty)
         }
@@ -1299,6 +1302,7 @@ public class CompanionView extends View {
 
     private static native void nativeBattleMenu(int kind, int a, int b);
     private static native void nativeBattleMenuShown();
+    private static native void nativeBattleStatusHidden();
     private static final int BM_CMD = 1, BM_LIMIT = 2, BM_LIST = 4, BM_TARGET = 5, BM_BACK = 6, BM_DRAW = 7, BM_STOCK = 8,
             BM_ENEMY = 100, BM_ENEMY_BACK = 101, BM_GUIDE = 102, BM_MORE = 103;
     /** When the battle menu last had the game's windows off the top screen: the top screen's

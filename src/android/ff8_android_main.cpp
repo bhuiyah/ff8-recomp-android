@@ -432,6 +432,7 @@ Java_com_ff8recomp_CompanionView_nativeTap(JNIEnv *, jclass, jint buttons) {
 // the touch battle menu (src/ffnx_port/battle_menu_ff8.cpp): a tap steers the game's own cursor
 extern "C" void ff8_bm_tap(int kind, int a, int b) __attribute__((weak));
 extern "C" void ff7_companion_battle_menu_shown() __attribute__((weak));
+extern "C" void ff8_companion_battle_status_hidden() __attribute__((weak));
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_ff8recomp_CompanionView_nativeBattleMenu(JNIEnv *, jclass, jint kind, jint a, jint b) {
@@ -442,6 +443,12 @@ Java_com_ff8recomp_CompanionView_nativeBattleMenu(JNIEnv *, jclass, jint kind, j
 extern "C" JNIEXPORT void JNICALL
 Java_com_ff8recomp_CompanionView_nativeBattleMenuShown(JNIEnv *, jclass) {
     if (ff7_companion_battle_menu_shown) ff7_companion_battle_menu_shown();
+}
+
+// between turns: only the party's HP / ATB list is left off the top screen (the BattleHud has it)
+extern "C" JNIEXPORT void JNICALL
+Java_com_ff8recomp_CompanionView_nativeBattleStatusHidden(JNIEnv *, jclass) {
+    if (ff8_companion_battle_status_hidden) ff8_companion_battle_status_hidden();
 }
 
 // the bottom screen's battle windows (src/ffnx_port/companion_render.cpp)
