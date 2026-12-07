@@ -52,3 +52,7 @@ target_include_directories(ff8launcher PRIVATE "${FF7_ROOT}/src/mods" "${FF7_DEP
 target_compile_options(ff8launcher PRIVATE -O2)
 target_compile_features(ff8launcher PRIVATE cxx_std_20)
 target_link_libraries(ff8launcher PRIVATE log)
+
+# libchocobo.so: Chocobo World (GitHub #28), the 2013 release's Chocobo_EN.exe run by the x86
+# interpreter (src/chocobo). No game code: the player's exe is read at run time.
+add_subdirectory("${FF7_ROOT}/src/chocobo" chocobo)
