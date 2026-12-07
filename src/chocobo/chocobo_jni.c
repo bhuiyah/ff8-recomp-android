@@ -10,6 +10,7 @@
 #include <android/log.h>
 #include <jni.h>
 #include <math.h>
+#include <stdio.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdlib.h>
@@ -155,6 +156,12 @@ static void audio_start(void) {
 static char g_dir[1024], g_exe[1024];
 static void *run(void *arg) {
     (void)arg;
+    /* its log beside the game's (files/chocobo.log, in problem reports): <game>/../chocobo.log */
+    {
+        char log[1100];
+        snprintf(log, sizeof log, "%s/../chocobo.log", g_dir);
+        if (freopen(log, "w", stderr)) setvbuf(stderr, NULL, _IOLBF, 0);
+    }
     choco_frontend fe = { on_frame, on_sound, on_midi, NULL };
     int rc = choco_boot(g_dir, g_exe, &fe);
     if (rc == 0) rc = choco_run();

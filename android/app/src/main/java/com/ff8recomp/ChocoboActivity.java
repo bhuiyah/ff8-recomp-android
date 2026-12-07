@@ -80,12 +80,25 @@ public class ChocoboActivity extends Activity {
 
     private void send() { nativeButtons(keys | stick | touch); }
 
-    /** Its memory lives at fixed addresses in this process: a new start needs a new process. */
+    private boolean leaving;
+
+    /** Asks it to close (it saves Boko on the way out, as on PC) and waits up to 4 s for that before
+     *  ending: its memory lives at fixed addresses in this process, so a new start needs a new one. */
     private void leave() {
-        quitting = true;
+        if (leaving) return;
+        leaving = quitting = true;
+        nativePause(false);
         nativeQuit();
-        finish();
-        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> System.exit(0), 300);
+        final android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
+        final long until = android.os.SystemClock.uptimeMillis() + 4000;
+        h.post(new Runnable() {
+            @Override public void run() {
+                if (nativeExit() < 0 && android.os.SystemClock.uptimeMillis() < until) { h.postDelayed(this, 50); return; }
+                android.util.Log.i(TAG, nativeExit() < 0 ? "did not close in time" : "closed");
+                finish();
+                h.postDelayed(() -> System.exit(0), 200);
+            }
+        });
     }
 
     @Override protected void onPause() { super.onPause(); nativePause(true); }
@@ -149,6 +162,7 @@ public class ChocoboActivity extends Activity {
             label.setColor(0xFF5A5A5A);
             label.setTextAlign(Paint.Align.CENTER);
             setFocusable(true);
+            if (android.os.Build.VERSION.SDK_INT >= 26) setDefaultFocusHighlightEnabled(false);   /* no outline when keys are pressed */
         }
 
         @Override protected void onSizeChanged(int w, int h, int ow, int oh) {

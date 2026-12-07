@@ -48,7 +48,28 @@ static void chkstk_native(void) {
     g_esp = g_esp + 4u - g_eax;
     g_eax = ret;
 }
-const recomp_dispatch_entry_t recomp_dispatch_table[] = {
+/* 0x40208D(value, out, base): writes value's digits by the divisors at 0x40F1D0 (100, 10, 1, 0),
+ * each found by subtracting the divisor until it no longer fits, as base + digit (the low byte of
+ * the count). Each frame it is given the date and the time packed into 24 bits (0x4073C1), which
+ * is some 150,000 subtractions: nothing on a PC, most of the time when interpreted. The same
+ * result with a division (cdecl: the caller pops; its own arg slot holds the remainder after). */
+static void digits_native(void) {
+    uint32_t v = MEM32(g_esp + 4), out = MEM32(g_esp + 8);
+    uint8_t base = MEM8(g_esp + 12);
+    uint32_t a = 0x0040F1D0u, q = 0, d = 0;
+    for (; (d = MEM32(a)) != 0; a += 4) {
+        q = v / d;
+        v -= q * d;
+        MEM8(out++) = (uint8_t)(base + (uint8_t)q);
+    }
+    MEM8(out) = 0;
+    MEM32(g_esp + 4) = v;
+    g_eax = a;
+    g_edx = q;
+    g_esp += 4;                                 /* ret */
+}
+const recomp_dispatch_entry_t recomp_dispatch_table[] = {     /* sorted by address */
+    { 0x0040208Du, digits_native },
     { 0x0040DC40u, chkstk_native },
 };
 const uint32_t recomp_dispatch_count = sizeof recomp_dispatch_table / sizeof recomp_dispatch_table[0];
@@ -58,7 +79,7 @@ static void interp_entry(uint32_t va) { ff7_interp_run(va); }
 /* ---- state ------------------------------------------------------------------------------- */
 static choco_frontend g_fe;
 static char g_game[1024];
-static atomic_uint g_buttons;
+static atomic_uint g_buttons, g_latched;   /* latched: pressed since it last looked */
 static atomic_int g_quit, g_paused;
 static uint32_t g_image_base = 0x00400000u;
 
@@ -80,10 +101,12 @@ static uint32_t now_ms(void) {
 static void *guest_zalloc(uint32_t n) { return guest_calloc(1, n); }
 static uint32_t gva(const void *p) { return (uint32_t)(uintptr_t)p; }
 
-/* ---- paths: "C:\FF8\SAVE\CHOCORPG" -> <game>/save/chocorpg ------------------------------------ */
-/* The program is told it lives in C:\FF8 (GetModuleFileNameA). Any drive and root map to the
- * game folder; each part of the path is matched without regard to case, as on Windows (the
- * save folder is "save" on the device). */
+/* ---- paths: "C:\FF8\SAVE\CHOCORPG" -> <game>/save/user_0/chocorpg.ff8 --------------------------- */
+/* The program is told it lives in C:\FF8 (GetModuleFileNameA). A file in SAVE\ goes where FFNx
+ * puts FF8's own (ff8/file.cpp: "SAVE\x\y" -> <userdata>/x_y.ff8, lower case; FF8Recomp's
+ * userdata is <game>/save/user_0, common.cpp get_userdata_path): so save\chocorpg, the file FF8
+ * and Chocobo World share, is the same file for both. Anything else maps to the game folder, each
+ * part matched without regard to case, as on Windows. */
 const char *hle_host_path(const char *guest, char *buf, unsigned n) {
     if (!guest) return NULL;
     const char *p = guest;
@@ -91,6 +114,18 @@ const char *hle_host_path(const char *guest, char *buf, unsigned n) {
     while (*p == '\\' || *p == '/') p++;
     if (!strncasecmp(p, "FF8\\", 4) || !strncasecmp(p, "FF8/", 4)) p += 4;
     else if (!strcasecmp(p, "FF8")) p += 3;
+    for (const char *s = p; *s; s++) {
+        if (strncasecmp(s, "SAVE", 4) || (s[4] != '\\' && s[4] != '/') || !s[5]) continue;
+        if (s != p && s[-1] != '\\' && s[-1] != '/') continue;
+        char name[128];
+        size_t k = 0;
+        for (const char *q = s + 5; *q && k < sizeof name - 5; q++) name[k++] = *q == '\\' || *q == '/' ? '_' : (char)tolower((unsigned char)*q);
+        name[k] = 0;
+        snprintf(buf, n, "%s/save/user_0", g_game);
+        mkdir(buf, 0775);
+        snprintf(buf + strlen(buf), n - strlen(buf), "/%s.ff8", name);
+        return buf;
+    }
     snprintf(buf, n, "%s", g_game);
     size_t len = strlen(buf);
     while (*p) {
@@ -100,13 +135,15 @@ const char *hle_host_path(const char *guest, char *buf, unsigned n) {
         while (*p && *p != '\\' && *p != '/' && k < sizeof part - 1) part[k++] = *p++;
         part[k] = 0;
         if (!strcmp(part, ".")) continue;
-        /* the folder's own spelling of this part, if it has one */
-        const char *use = part;
+        /* the folder's own spelling of this part, if it has one; a new one in lower case, as FF8
+         * spells its own (save\chocorpg) -- custom storage folders are case-sensitive */
+        char found[256];
+        for (size_t i = 0; i <= k; i++) found[i] = (char)tolower((unsigned char)part[i]);
+        const char *use = found;
         DIR *d = opendir(buf);
         struct dirent *e;
-        char found[256];
         if (d) {
-            while ((e = readdir(d))) if (!strcasecmp(e->d_name, part)) { snprintf(found, sizeof found, "%s", e->d_name); use = found; break; }
+            while ((e = readdir(d))) if (!strcasecmp(e->d_name, part)) { snprintf(found, sizeof found, "%s", e->d_name); break; }
             closedir(d);
         }
         snprintf(buf + len, n - len, "/%s", use);
@@ -244,7 +281,15 @@ static void fill_msg(uint32_t lp, const msg_t *m) {
 static uint32_t g_idle_peeks;
 static void u_PeekMessageA(void) {               /* (msg, hwnd, min, max, remove) */
     msg_t m;
-    if (atomic_load(&g_quit)) q_push(0, WM_QUIT, 0, 0);
+    /* Asked to quit (choco_quit): it got WM_CLOSE, and closes itself (saving Boko, then
+     * PostQuitMessage). A WM_QUIT of ours first would end its loop before that save; only if it
+     * has not closed within 3 s does one follow. */
+    static uint32_t quit_at;
+    if (atomic_load(&g_quit)) {
+        uint32_t t = now_ms() | 1u;
+        if (!quit_at) quit_at = t;
+        else if (t - quit_at > 3000u) { q_push(0, WM_QUIT, 0, 0); quit_at = t; }
+    }
     while (atomic_load(&g_paused) && !atomic_load(&g_quit)) usleep(20000);
     if (!q_peek(&m, A32(4) & 1u)) {
         /* nothing waiting: the program runs its tick next; let the CPU breathe between ticks */
@@ -471,7 +516,7 @@ static void ms_deliver(void) {
 static void w_timeGetTime(void) {
     static uint32_t last, same;
     uint32_t t = now_ms();
-    if (t == last) { if (++same >= 32) { usleep(300); same = 0; } }
+    if (t == last) { if (++same >= 4) { usleep(800); same = 0; } }
     else { last = t; same = 0; ms_deliver(); }
     RET(t, 0);
 }
@@ -552,7 +597,8 @@ static void did_GetDeviceState(void) {           /* (this, size, data) */
     ms_deliver();                                /* the program's thread: MIDI buffers it can refill */
     if (k && n) {
         memset(k, 0, n);
-        uint32_t b = atomic_load(&g_buttons);
+        /* a press shorter than a frame still counts once */
+        uint32_t b = atomic_load(&g_buttons) | atomic_exchange(&g_latched, 0);
         if (n >= 256) {
             if (b & CHOCO_UP)     k[0xC8] = 0x80;
             if (b & CHOCO_DOWN)   k[0xD0] = 0x80;
@@ -741,7 +787,7 @@ int choco_boot(const char *game_dir, const char *exe, const choco_frontend *fe) 
     win32hle_register(choco_winmm);
     win32hle_register(choco_dinput);
     recomp_host_init();
-    if (getenv("CHOCO_TRACE_IMPORTS")) win32hle_trace = 1;
+    if (getenv("CHOCO_TRACE_IMPORTS") || access("../chocobo_trace", F_OK) == 0) win32hle_trace = 1;   /* testing: files/chocobo_trace */
     hle_guest_interp = interp_entry;
     if (recomp_host_boot_permissive(exe) != 0) { fprintf(stderr, "[choco] cannot map %s\n", exe); return 71; }
     uint32_t e = recomp_host_entry();
@@ -760,10 +806,10 @@ int choco_run(void) {
     return (int)rc;
 }
 
-void choco_set_buttons(uint32_t b) { atomic_store(&g_buttons, b); }
+void choco_set_buttons(uint32_t b) { atomic_store(&g_buttons, b); atomic_fetch_or(&g_latched, b); }
 void choco_quit(void) {
+    q_push(g_hwnd, WM_CLOSE, 0, 0);              /* first: its own close (and save) comes before any WM_QUIT */
     atomic_store(&g_quit, 1);
-    q_push(g_hwnd, WM_CLOSE, 0, 0);
     pthread_mutex_lock(&g_ms_lock); pthread_cond_broadcast(&g_ms_cond); pthread_mutex_unlock(&g_ms_lock);
 }
 void choco_pause(int p) { atomic_store(&g_paused, p ? 1 : 0); }
