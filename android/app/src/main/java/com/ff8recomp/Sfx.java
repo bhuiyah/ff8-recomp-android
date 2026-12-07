@@ -13,21 +13,26 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
 /**
- * FF7's own menu sounds in the launcher, the ones the game would play: nothing of the game
- * ships in the APK. Like FFNx (audio.cpp), an enabled mod's sound wins: sfx/config.toml may map
- * a game sound ID to another file (shuffle / sequential: the first entry), then sfx/<id>.ogg,
- * found through the mod overlay (ModLibrary's profile, src/mods). Without one, the original
- * from data/sound/audio.fmt + audio.dat (as FFNx's sfx.cpp reads it), decoded once (MS-ADPCM)
- * into a WAV in the app's cache. Played through a SoundPool.
+ * FF8's own menu sounds in the launcher, the ones the game's menus play (GitHub #30): nothing of
+ * the game ships in the APK. Like FFNx (audio.cpp), an enabled mod's sound wins: sfx/config.toml
+ * may map a game sound ID to another file (shuffle / sequential: the first entry), then
+ * sfx/<id>.ogg, found through the mod overlay (ModLibrary's profile, src/mods). Without one, the
+ * original from audio.fmt + audio.dat, decoded once (MS-ADPCM) into a WAV in the app's cache.
+ * Played through a SoundPool.
  *
- * audio.fmt: one entry per sound ID (from 1): length and offset in audio.dat, loop flag and
- * points (16 bytes), then a WAVEFORMATEX (18 bytes) and its cbSize extra bytes (the ADPCM
- * coefficients). An empty slot (length 0) is 42 bytes with no extra.
+ * Where they are: the 2013 release's Data/Sound/, the Remastered's other.zzz (data\sound\, the
+ * same two files; u32 count, then {u32 name length, name, u64 offset, u32 size}).
+ *
+ * FF8's audio.fmt (not FF7's): a u16 count, then one entry per sound ID from 0: length and
+ * offset in audio.dat, loop flag, count and two bytes, loop start and end (20 bytes), then a
+ * WAVEFORMATEX (18 bytes) and its cbSize extra bytes (the ADPCM coefficients). An empty slot
+ * (length 0) is 38 bytes with no extra. FFNx's ff8_audio_fmt, sfx.cpp sfx_load_original.
  */
 final class Sfx {
-    private static final String TAG = "FF7Sfx";
-    /** The IDs the game's menus play. */
-    static final int CURSOR = 1, ERROR = 3, CANCEL = 4, OK = 1;
+    private static final String TAG = "FF8Sfx";
+    /** The IDs FF8's menus play (its menu sound function 0x4B92A0): the cursor 1, Cross (confirm)
+     *  2, Triangle (back) 3, the buzzer 5. */
+    static final int CURSOR = 1, OK = 2, CANCEL = 3, ERROR = 5;
     private static final int[] USED = { CURSOR, ERROR, CANCEL, OK };
 
     private final SoundPool pool;
@@ -50,11 +55,11 @@ final class Sfx {
         File cache = new File(ctx.getCacheDir(), "sfx");
         new Thread(() -> {
             try {
-                File fmt = new File(gameDir, "data/sound/audio.fmt"), dat = new File(gameDir, "data/sound/audio.dat");
-                if (!fmt.isFile() || !dat.isFile()) return;
+                Source src = Source.find(gameDir);
+                if (src == null) { Log.i(TAG, "no audio.fmt / audio.dat in " + gameDir); return; }
                 cache.mkdirs();
                 String[] modded = modSounds(profile, new File(ctx.getCacheDir(), "modfiles"));
-                String stamp = fmt.length() + "-" + dat.length() + "-" + dat.lastModified();
+                String stamp = src.stamp();
                 for (int id : USED) {
                     if (loaded[id] != 0) continue;
                     if (modded[id] != null) {
@@ -63,10 +68,13 @@ final class Sfx {
                         continue;
                     }
                     File wav = new File(cache, id + "-" + stamp + ".wav");
-                    if (!wav.isFile()) decodeTo(fmt, dat, id, wav);
+                    if (!wav.isFile()) decodeTo(src, id, wav);
                     if (wav.isFile()) loaded[id] = pool.load(wav.getPath(), 1);
+                    else Log.w(TAG, "sound " + id + " not decoded from " + src.fmt.getName());
                 }
                 ready = true;
+                Log.i(TAG, "menu sounds from " + src.fmt.getName() + ": cursor " + (loaded[CURSOR] != 0) + ", ok " + (loaded[OK] != 0)
+                        + ", cancel " + (loaded[CANCEL] != 0) + ", error " + (loaded[ERROR] != 0));
             } catch (Exception e) {
                 Log.w(TAG, "menu sounds unavailable", e);
             }
@@ -129,23 +137,59 @@ final class Sfx {
     // ------------------------------------------------------------------ decoding
     private static final int[] ADAPT = { 230, 230, 230, 230, 307, 409, 512, 614, 768, 614, 512, 409, 307, 230, 230, 230 };
 
-    private static void decodeTo(File fmtFile, File datFile, int id, File out) throws IOException {
-        byte[] f = readAll(fmtFile);
-        ByteBuffer b = ByteBuffer.wrap(f).order(ByteOrder.LITTLE_ENDIAN);
-        int p = 0;
-        for (int n = 1; n < id; n++) {                 // walk to the entry
-            if (p + 42 > f.length) return;
-            int len = b.getInt(p);
-            p += 42 + (len == 0 ? 0 : (b.getShort(p + 40) & 0xFFFF));
+    /** audio.fmt and audio.dat: loose files (2013) or two entries of other.zzz (Remastered). */
+    static final class Source {
+        final File fmt, dat;
+        final long fmtOff, fmtLen, datOff, datLen;
+        Source(File fmt, long fo, long fl, File dat, long dO, long dl) { this.fmt = fmt; fmtOff = fo; fmtLen = fl; this.dat = dat; datOff = dO; datLen = dl; }
+
+        String stamp() { return "ff8-" + fmtLen + "-" + datLen + "-" + datOff + "-" + dat.lastModified(); }
+
+        static Source find(File gameDir) throws IOException {
+            for (String d : new String[] { "Data/Sound", "data/sound", "Data/sound", "data/Sound" }) {
+                File fmt = new File(gameDir, d + "/audio.fmt"), dat = new File(gameDir, d + "/audio.dat");
+                if (fmt.isFile() && dat.isFile()) return new Source(fmt, 0, fmt.length(), dat, 0, dat.length());
+            }
+            File zzz = new File(gameDir, "other.zzz");
+            if (!zzz.isFile()) return null;
+            long fo = -1, fl = 0, dO = -1, dl = 0;
+            try (java.io.DataInputStream in = new java.io.DataInputStream(new java.io.BufferedInputStream(new java.io.FileInputStream(zzz), 1 << 16))) {
+                long n = Integer.reverseBytes(in.readInt()) & 0xFFFFFFFFL;
+                for (long i = 0; i < n && i < 1 << 20; i++) {
+                    int len = Integer.reverseBytes(in.readInt());
+                    if (len <= 0 || len > 4096) return null;
+                    byte[] nb = new byte[len];
+                    in.readFully(nb);
+                    long off = Long.reverseBytes(in.readLong()), size = Integer.reverseBytes(in.readInt()) & 0xFFFFFFFFL;
+                    String name = new String(nb, java.nio.charset.StandardCharsets.ISO_8859_1).replace('\\', '/').toLowerCase(java.util.Locale.ROOT);
+                    if (name.equals("data/sound/audio.fmt")) { fo = off; fl = size; }
+                    else if (name.equals("data/sound/audio.dat")) { dO = off; dl = size; }
+                }
+            }
+            return fo < 0 || dO < 0 ? null : new Source(zzz, fo, fl, zzz, dO, dl);
         }
-        if (p + 42 > f.length) return;
+    }
+
+    private static void decodeTo(Source src, int id, File out) throws IOException {
+        if (src.fmtLen <= 0 || src.fmtLen > 8 << 20) return;
+        byte[] f = new byte[(int) src.fmtLen];
+        try (RandomAccessFile r = new RandomAccessFile(src.fmt, "r")) { r.seek(src.fmtOff); r.readFully(f); }
+        ByteBuffer b = ByteBuffer.wrap(f).order(ByteOrder.LITTLE_ENDIAN);
+        final int W = 20;                               // the WAVEFORMATEX within an entry
+        int p = 2;                                      // after the u16 count
+        for (int n = 0; n < id; n++) {                  // walk to the entry (IDs from 0)
+            if (p + W + 18 > f.length) return;
+            int len = b.getInt(p);
+            p += W + 18 + (len == 0 ? 0 : (b.getShort(p + W + 16) & 0xFFFF));
+        }
+        if (p + W + 18 > f.length) return;
         int len = b.getInt(p), off = b.getInt(p + 4);
-        int tag = b.getShort(p + 24) & 0xFFFF, ch = b.getShort(p + 26) & 0xFFFF, rate = b.getInt(p + 28);
-        int align = b.getShort(p + 36) & 0xFFFF, cb = b.getShort(p + 40) & 0xFFFF;
-        if (len <= 0 || ch < 1 || ch > 2 || rate <= 0 || len > 8 << 20) return;
+        int tag = b.getShort(p + W) & 0xFFFF, ch = b.getShort(p + W + 2) & 0xFFFF, rate = b.getInt(p + W + 4);
+        int align = b.getShort(p + W + 12) & 0xFFFF, cb = b.getShort(p + W + 16) & 0xFFFF;
+        if (len <= 0 || ch < 1 || ch > 2 || rate <= 0 || len > 8 << 20 || (off & 0xFFFFFFFFL) + len > src.datLen) return;
         byte[] data = new byte[len];
-        try (RandomAccessFile r = new RandomAccessFile(datFile, "r")) {
-            r.seek(off & 0xFFFFFFFFL);
+        try (RandomAccessFile r = new RandomAccessFile(src.dat, "r")) {
+            r.seek(src.datOff + (off & 0xFFFFFFFFL));
             r.readFully(data);
         }
         short[] pcm;
@@ -153,9 +197,11 @@ final class Sfx {
             pcm = new short[len / 2];
             ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(pcm);
         } else if (tag == 2 && cb >= 4 && align >= 7 * ch) {
-            int ncoef = b.getShort(p + 44) & 0xFFFF;
+            int x = p + W + 18;                         // the extra bytes: samples per block, coefficient count, pairs
+            int ncoef = b.getShort(x + 2) & 0xFFFF;
+            if (ncoef == 0 || x + 4 + 4 * ncoef > f.length) return;
             int[] c1 = new int[ncoef], c2 = new int[ncoef];
-            for (int i = 0; i < ncoef; i++) { c1[i] = b.getShort(p + 46 + 4 * i); c2[i] = b.getShort(p + 48 + 4 * i); }
+            for (int i = 0; i < ncoef; i++) { c1[i] = b.getShort(x + 4 + 4 * i); c2[i] = b.getShort(x + 6 + 4 * i); }
             pcm = adpcm(data, ch, align, c1, c2);
         } else return;
         writeWav(out, pcm, ch, rate);
@@ -206,13 +252,5 @@ final class Sfx {
         File tmp = new File(out.getPath() + ".tmp");
         try (OutputStream o = new FileOutputStream(tmp)) { o.write(h.array()); }
         if (!tmp.renameTo(out)) throw new IOException("cannot write " + out);
-    }
-
-    private static byte[] readAll(File f) throws IOException {
-        try (RandomAccessFile r = new RandomAccessFile(f, "r")) {
-            byte[] b = new byte[(int) r.length()];
-            r.readFully(b);
-            return b;
-        }
     }
 }

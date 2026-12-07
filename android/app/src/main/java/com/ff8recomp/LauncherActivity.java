@@ -53,8 +53,9 @@ public class LauncherActivity extends Activity {
     static final boolean MODS = true;
     /** FF8: not yet. Import / Export saves (PsxSaves: FF7 PC saves and PlayStation FF7 memory cards). */
     static final boolean SAVE_IMPORT = false;
-    /** FF8: not yet. The launcher's menu sounds (Sfx: FF7's sound IDs and data/sound files). */
-    static final boolean MENU_SOUNDS = false;
+    /** The launcher's menu sounds (Sfx: FF8's own menu sounds from the 2013 release's Data/Sound or the
+     *  Remastered's other.zzz; GitHub #30). Settings has a switch for them. */
+    static final boolean MENU_SOUNDS = true;
     /** FF8: not yet. The second screen's panels (CompanionView: FF7's party, materia, limit, map)
      *  and the layouts built on them (portrait, split, side by side, swap screens). */
     static final boolean SECOND_SCREEN = true;     // FF8: companion_ff8.cpp + CompanionView (Junction, Magic, GF, Items, Cards)

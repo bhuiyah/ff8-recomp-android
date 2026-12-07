@@ -612,3 +612,14 @@ repository.
   "movie: ended with field scripts at frame X of Y". Same idea as FFNx's own skip-movie path (0xFFFF).
 - Tested on the Thor (Remastered) with the reporter's save (classroom, bgroom_3): the movie ended at 116 of 119,
   raised to 119, control came back and Squall walked on. 2013 not run (same movie camera data, same FFNx path).
+
+## 2026-12-07 Launcher menu sounds (0.4.15; GitHub #30)
+- The launcher's Sfx.java was FF7's and switched off (MENU_SOUNDS false): FF7's audio.fmt layout and IDs. FF8's
+  audio.fmt: a u16 count, entries from ID 0 of 20 bytes (length, offset, loop flag, count, 2 bytes, loop start/end),
+  a WAVEFORMATEX and its cbSize extra; an empty entry is 38 bytes. 2791 entries; the Remastered's other.zzz holds
+  the same two files (data\sound\audio.fmt / audio.dat, byte-identical fmt).
+- Menu IDs from the game's menu sound function 0x4B92A0 (FFNx menu_play_sound_sub_4B92A0), 507 calls: 1 cursor
+  (FFNx trace on the title menu), 2 after tests of 0x40 (Cross, confirm; 57 sites), 3 after 0x10 (Triangle, back;
+  78), 5 the buzzer. All 0.18 s except 5 (1.34 s).
+- Testing note: FFNx use_external_sfx = true (only set for the trace) stalls the game's logic after the first
+  sound on Android while rendering goes on. Not used in releases; not investigated.
