@@ -623,3 +623,19 @@ repository.
   78), 5 the buzzer. All 0.18 s except 5 (1.34 s).
 - Testing note: FFNx use_external_sfx = true (only set for the trace) stalls the game's logic after the first
   sound on Android while rendering goes on. Not used in releases; not investigated.
+
+## 2026-12-07 Chocobo World (GitHub #28): plan
+- Chocobo_EN.exe (2013 release only): 1.7 MB, SteamStub 3.0 not encrypted (tools/unwrap_steamstub.py: original
+  entry 0x409105, base 0x400000). .text 0xE000 (~19,800 instructions, integer only: no FPU/SSE to speak of),
+  .rsrc 1 MB (its pictures). Imports: KERNEL32 (57: CRT, heap, files), USER32 (22: one window, message loop,
+  BeginPaint/InvalidateRect), GDI32 (6: CreateBitmap + StretchBlt: one picture scaled to the window), WINMM
+  (midiStream* music, PlaySoundA, timeGetTime), DINPUT (DirectInputCreateA), AF4DN.P (dotemuCreateFileA/Mutex).
+- Its link with FF8: SAVE\CHOCORPG in the game folder ("%s\SAVE"), the file FF8's menu sends Boko through.
+- Approach: interpret it, nothing lifted (so no on-device build and no game code in the APK): src/interp/
+  x86_interp.c already covers every instruction class it uses (string ops, rcl/rcr, div). A small libchocobo.so
+  (interpreter + pcrecomp image_loader + its own HLE: window/GDI -> an Android Bitmap, DirectInput -> the pad,
+  midiStream -> MIDI, PlaySound -> SoundPool, files -> game/) in its own process (ChocoboActivity,
+  android:process=":chocobo"), started from the launcher for the 2013 edition. recomp_lookup/-manual return NULL,
+  recomp_lookup_import maps its IAT thunks to the HLE.
+- Steps: PC/headless prototype to the first drawn frame -> Android activity, controls, sound -> launcher entry ->
+  Thor test with a save that has Boko -> release, reply on #28.
