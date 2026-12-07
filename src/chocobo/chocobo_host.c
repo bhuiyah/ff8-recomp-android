@@ -40,8 +40,18 @@ uint32_t ff7_callsite_cur;
 void ff7_run_callsite(void) {}
 int ff7_override_install(uint32_t va, uint32_t target) { (void)va; (void)target; return -1; }
 int ff7_override_active(uint32_t va) { (void)va; return 0; }
-const recomp_dispatch_entry_t recomp_dispatch_table[1];
-const uint32_t recomp_dispatch_count = 0;
+/* MSVC's _alloca probe (_chkstk): it moves esp down by eax and returns through a return address
+ * it moved, which the interpreter would take for the end of the program. Done natively: the
+ * caller continues after its call with esp lowered (the probing itself is not needed). */
+static void chkstk_native(void) {
+    uint32_t ret = MEM32(g_esp);
+    g_esp = g_esp + 4u - g_eax;
+    g_eax = ret;
+}
+const recomp_dispatch_entry_t recomp_dispatch_table[] = {
+    { 0x0040DC40u, chkstk_native },
+};
+const uint32_t recomp_dispatch_count = sizeof recomp_dispatch_table / sizeof recomp_dispatch_table[0];
 
 static void interp_entry(uint32_t va) { ff7_interp_run(va); }
 
@@ -373,7 +383,7 @@ static const win32hle_shim choco_gdi32[] = {
 };
 
 /* ---- WINMM ----------------------------------------------------------------------------------- */
-static void w_timeGetTime(void) { RET(now_ms(), 0); }
+static void ms_deliver(void);
 static void w_PlaySoundA(void) {                 /* (name or id, hmod, flags) */
     uint32_t name = A32(0), flags = A32(2);
     if (name && (flags & 0x40004u) == 0x40004u && name < 0x10000u) {          /* SND_RESOURCE */
@@ -439,9 +449,12 @@ static void *ms_play(void *arg) {
 }
 /* On the program's thread (its tick, via timeGetTime / PeekMessage): the MOM_DONE callbacks. */
 static void ms_deliver(void) {
+    static int inside;                           /* the callback may call timeGetTime itself */
+    if (inside) return;
+    inside = 1;
     for (;;) {
         pthread_mutex_lock(&g_ms_lock);
-        if (g_done_h == g_done_t) { pthread_mutex_unlock(&g_ms_lock); return; }
+        if (g_done_h == g_done_t) { pthread_mutex_unlock(&g_ms_lock); inside = 0; return; }
         uint32_t hdr = g_done[g_done_h]; g_done_h = (g_done_h + 1) % MS_Q;
         pthread_mutex_unlock(&g_ms_lock);
         if (g_ms_cb) {
@@ -451,6 +464,16 @@ static void ms_deliver(void) {
             g_esp = sp;
         }
     }
+}
+/* The program waits for the next millisecond by calling timeGetTime in a loop (over 100,000 times a
+ * second): after a run of calls with no change, the thread sleeps a little. Its MIDI buffers come
+ * back here too, as on Windows they would while it waits. */
+static void w_timeGetTime(void) {
+    static uint32_t last, same;
+    uint32_t t = now_ms();
+    if (t == last) { if (++same >= 32) { usleep(300); same = 0; } }
+    else { last = t; same = 0; ms_deliver(); }
+    RET(t, 0);
 }
 static void w_midiStreamOpen(void) {
     uint32_t ph = A32(0);
@@ -497,6 +520,9 @@ static void w_midiStreamStop(void) {
     }
     pthread_mutex_unlock(&g_ms_lock);
     if (g_fe.midi) g_fe.midi(0, 0, 0, g_fe.user);
+    uint32_t sp = g_esp;
+    ms_deliver();                                /* the buffers' MOM_DONE, which it waits for */
+    g_esp = sp;
     RET(0, 1);
 }
 static const win32hle_shim choco_winmm[] = {
@@ -656,7 +682,21 @@ static void k_LCMapStringW(void) {
     for (int i = 0; i < n; i++) d[i] = s[i] < 128 ? (uint16_t)((A32(1) & 0x200u) ? toupper(s[i]) : (A32(1) & 0x100u) ? tolower(s[i]) : s[i]) : s[i];
     RET((uint32_t)n, 6);
 }
+/* Strings the program keeps pointers to: in guest memory (win32hle's own are host statics, out of
+ * the program's 32-bit reach). */
+static uint32_t g_cmdline, g_env, g_envw;
+static void k_GetCommandLineA(void) {
+    if (!g_cmdline) { char *c = guest_zalloc(64); strcpy(c, "\"C:\\FF8\\Chocobo_EN.exe\""); g_cmdline = gva(c); }
+    RET(g_cmdline, 0);
+}
+static void k_GetEnvironmentStrings(void)  { if (!g_env) g_env = gva(guest_zalloc(16)); RET(g_env, 0); }
+static void k_GetEnvironmentStringsW(void) { if (!g_envw) g_envw = gva(guest_zalloc(16)); RET(g_envw, 0); }
+static void k_FreeEnvironmentStrings(void) { RET(1, 1); }
+
 static const win32hle_shim choco_kernel32[] = {
+    { "GetCommandLineA", k_GetCommandLineA }, { "GetEnvironmentStrings", k_GetEnvironmentStrings },
+    { "GetEnvironmentStringsA", k_GetEnvironmentStrings }, { "GetEnvironmentStringsW", k_GetEnvironmentStringsW },
+    { "FreeEnvironmentStringsA", k_FreeEnvironmentStrings }, { "FreeEnvironmentStringsW", k_FreeEnvironmentStrings },
     { "dotemuCreateFileA", k_dotemuCreateFileA }, { "dotemuCreateMutexA", k_dotemuCreateMutexA },
     { "CreateMutexA", k_CreateMutexA }, { "ReleaseMutex", k_ReleaseMutex }, { "GetModuleFileNameA", k_GetModuleFileNameA },
     { "GetCurrentDirectoryA", k_GetCurrentDirectoryA }, { "GetFullPathNameA", k_GetFullPathNameA },
