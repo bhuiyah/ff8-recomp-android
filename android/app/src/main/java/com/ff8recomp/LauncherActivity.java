@@ -67,7 +67,7 @@ public class LauncherActivity extends Activity {
      *  four times). 1 is the game's own speed; frame generation is what makes it smooth. */
     private static final int FPS_DEFAULT = 1;
 
-    private static final int PICK_GAME = 1, PICK_IRO = 2, PICK_FOLDER = 3, PICK_PSX = 4, PICK_STORAGE = 5, PICK_LOSSLESS = 6;
+    private static final int PICK_GAME = 1, PICK_IRO = 2, PICK_FOLDER = 3, PICK_PSX = 4, PICK_STORAGE = 5, PICK_LOSSLESS = 6, PICK_CHOCOBO = 7;
     /** Settings > Storage > Custom folder sent the player to grant All files access: pick the folder when they are back. */
     private boolean wantStorageFolder;
 
@@ -387,6 +387,8 @@ public class LauncherActivity extends Activity {
             menu.addView(downloadsButton);
         }
         menu.addView(menuItem("Save states", "states"));
+        // Chocobo World (#28): the 2013 release's own extra, shown when that edition or its exe is here
+        if (install.has(GameInstall.ED_2013) || ChocoboWorld.exe(install.game) != null) menu.addView(menuItem("Chocobo World", "chocobo"));
         if (ACHIEVEMENTS) menu.addView(menuItem("Achievements", "achievements"));
         settingsButton = menuItem("Settings  ›", "settings");   // › : a page of its own
         menu.addView(settingsButton);
@@ -576,6 +578,7 @@ public class LauncherActivity extends Activity {
             case "states": content.addView(statesPage()); break;
             case "achievements": content.addView(achievementsPage()); break;
             case "game": content.addView(gamePage()); break;
+            case "chocobo": content.addView(chocoboPage()); break;
             case "report": content.addView(reportPage()); break;
             case "catalog": content.addView(catalogPage()); break;
             default: content.addView(modsPage()); break;
@@ -2621,6 +2624,46 @@ public class LauncherActivity extends Activity {
         return scroll(col);
     }
 
+    /** Chocobo World (GitHub #28): the 2013 release's PocketStation game, Chocobo_EN.exe, run by the x86
+     *  interpreter in its own process (ChocoboActivity). Boko goes between it and FF8 through save/chocorpg. */
+    private View chocoboPage() {
+        LinearLayout col = column();
+        col.addView(heading("Chocobo World"));
+        col.addView(text("The PocketStation game that came with FINAL FANTASY VIII, as the 2013 release has it (Chocobo_EN.exe). "
+                + "Boko explores, fights and finds items; what he brings back you collect in FF8. FF8 and Chocobo World share "
+                + "the save folder, as on PC.", 15, TEXT));
+        col.addView(space(10));
+        File exe = ChocoboWorld.exe(install.game);
+        if (exe != null) {
+            Button play = button("Play Chocobo World", v -> startChocobo());
+            col.addView(play);
+            col.addView(space(6));
+            col.addView(text("Controls: the d-pad or left stick moves, A (or X) is the PocketStation's button, B or Start "
+                    + "leaves. On a touch screen: the pad on the left, the button on the right, Exit at the top.", 13, DIM));
+            col.addView(space(12));
+            col.addView(small("Replace Chocobo_EN.exe…", v -> pick(PICK_CHOCOBO)));
+        } else {
+            col.addView(text("Chocobo_EN.exe is not on this device yet. It is in the 2013 release's folder, beside FF8_EN.exe: "
+                    + "Game files > Repair from Steam downloads it, or choose the file here.", 15, TEXT));
+            col.addView(space(8));
+            col.addView(button("Choose Chocobo_EN.exe on this device…", v -> pick(PICK_CHOCOBO)));
+            if (install.has(GameInstall.ED_2013)) {
+                col.addView(space(6));
+                col.addView(button("Repair from Steam", v -> steamDownload()));
+            }
+        }
+        return scroll(col);
+    }
+
+    private void startChocobo() {
+        File exe = ChocoboWorld.exe(install.game);
+        if (exe == null) { show("chocobo"); return; }
+        String bad = ChocoboWorld.check(exe);
+        if (bad != null) { android.widget.Toast.makeText(this, "Chocobo World: " + bad, android.widget.Toast.LENGTH_LONG).show(); return; }
+        startActivity(new Intent(this, ChocoboActivity.class)
+                .putExtra("game", install.game.getAbsolutePath()).putExtra("exe", exe.getAbsolutePath()));
+    }
+
     private void startBuild() {
         if (GameBuild.running || !install.hasGame()) return;
         GameBuild.quiet = prefs.getBoolean("quiet_build", false);
@@ -2681,7 +2724,7 @@ public class LauncherActivity extends Activity {
     private void pick(int what) {
         if (busy) return;
         Intent i;
-        if (what == PICK_LOSSLESS) {
+        if (what == PICK_LOSSLESS || what == PICK_CHOCOBO) {
             i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
             i.addCategory(Intent.CATEGORY_OPENABLE);
             i.setType("*/*");
@@ -2710,6 +2753,13 @@ public class LauncherActivity extends Activity {
             return;
         }
         background(() -> {
+            if (req == PICK_CHOCOBO) {
+                try (java.io.InputStream in = getContentResolver().openInputStream(data.getData())) {
+                    if (in == null) return "Not added: the file cannot be read";
+                    String err = ChocoboWorld.install(in, install.game);
+                    return err != null ? "Not added: " + err : "Chocobo World added";
+                }
+            }
             if (req == PICK_LOSSLESS) {
                 try (java.io.InputStream in = getContentResolver().openInputStream(data.getData())) {
                     if (in == null) return "Not added: the file cannot be read";

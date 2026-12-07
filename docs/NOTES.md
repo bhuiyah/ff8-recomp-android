@@ -639,3 +639,26 @@ repository.
   recomp_lookup_import maps its IAT thunks to the HLE.
 - Steps: PC/headless prototype to the first drawn frame -> Android activity, controls, sound -> launcher entry ->
   Thor test with a save that has Boko -> release, reply on #28.
+
+## 2026-12-07 Chocobo World shipped (0.4.16; GitHub #28)
+- Built as planned: src/chocobo (chocobo_host.c: the program's USER32/GDI32/WINMM/DINPUT and the
+  KERNEL32 bits win32hle lacks; chocobo_jni.c: screen polling, AAudio mixer + square/triangle synth
+  for its MIDI; chocobo_headless.c: bring-up runner). pcrecomp patch 0029 (hle_guest_interp).
+- What running it whole in the interpreter needed:
+  - GetCommandLineA / GetEnvironmentStrings: win32hle returns host statics (64-bit addresses): guest copies.
+  - MSVC's _alloca probe (0x40DC40) moves its return address: the interpreter ended the run there.
+    Native, via the (otherwise empty) dispatch table.
+  - 0x40208D formats the packed date and time (0x4073C1, every frame) by repeated subtraction:
+    ~150,000 loops a frame, 99 % of the time. Native, same result: 40 M -> 0.23 M instructions/s,
+    ~7 % of a core on the Thor.
+  - timeGetTime busy-wait (20 ms ticks, 0x406323): a short sleep after 4 unchanged reads.
+  - Quitting: WM_CLOSE first (it saves Boko in its close path, then PostQuitMessage); a WM_QUIT of
+    ours ahead of it skipped the save. WM_QUIT only after 3 s. The app waits up to 4 s for it.
+  - MIDI buffers come back (MOM_DONE through its callback) from midiStreamStop and timeGetTime too:
+    it waited for them while closing.
+  - Button presses latched until it has read them once (adb taps are shorter than its frame).
+- Save: FFNx redirects FF8's save\chocorpg to <game>/save/user_0/chocorpg.ff8 (file.cpp, lower case,
+  \ -> _, + .ff8). Chocobo World's SAVE\* paths map the same way (hle_host_path), so both use one file.
+- Tested on the Thor: launcher page, Play, screens, controller and touch buttons, B / Exit, its save
+  written on leaving (the user's test save backed up and put back). Audio stream starts (not listened
+  to remotely). Not tested: Boko sent from FF8's own menu and back; a 2013-only install via Steam download.

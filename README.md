@@ -79,6 +79,9 @@ and I would rather you know before you install it.
 - One screen: the same panels below or beside the game, or over part of it with a small button
   over the game or a controller button (Start, L3 or R3).
 - EXP from battles: none (for low-level play), normal, 2x, 5x or 10x (Settings > Battles).
+- Chocobo World, the PocketStation game the 2013 release has as Chocobo_EN.exe: its own program
+  run by FF8Recomp's x86 interpreter, with touch or controller buttons and its sound, sharing
+  Boko's save with FF8 as on PC (launcher > Chocobo World).
 - A launcher: import or download your game files, build the game for your device, settings,
   save states, problem reports.
 

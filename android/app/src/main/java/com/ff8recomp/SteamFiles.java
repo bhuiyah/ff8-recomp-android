@@ -126,6 +126,7 @@ final class SteamFiles {
         String n = depotName.replace('\\', '/');
         String l = n.toLowerCase(Locale.ROOT);
         if (l.equals("ff8_en.exe")) return WRAPPED_EXE;
+        if (l.equals("chocobo_en.exe")) return ChocoboWorld.EXE;                        // Chocobo World (#28)
         if (!l.startsWith("data/")) return null;
         java.util.regex.Matcher m = LANG.matcher(l);
         if (m.matches() && !m.group(1).equals("en")) return null;                     // as importGame

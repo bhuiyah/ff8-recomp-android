@@ -1,0 +1,41 @@
+win32hle: hle_call_guest can run guest code that has no lifted function through an interpreter
+
+A host that interprets a program instead of lifting it (FF8Recomp's Chocobo World, GitHub #28)
+sets hle_guest_interp; hle_call_guest (the entry point, a WndProc, a callback) then runs a VA
+with no lifted function through it, with [esp] holding the return address as for a lifted one.
+Unset, nothing changes.
+
+--- a/runtime/win32hle/host_lite.c
++++ b/runtime/win32hle/host_lite.c
+@@ -241,14 +241,18 @@
+ 
+ /* ------------------------------------------------------- native -> guest */
++/* Guest code with no lifted function: an interpreter's entry (it runs the code at `va` with
++ * [esp] holding the return address, as a lifted function would), or NULL. */
++void (*hle_guest_interp)(uint32_t va);
++
+ uint32_t hle_call_guest(uint32_t va, int nargs, const uint32_t *args) {
+     recomp_func_t f = recomp_lookup(va);
+     if (!f) f = recomp_lookup_import(va);
+-    if (!f) hle_fatal("no lifted function at 0x%08X", va);
++    if (!f && !hle_guest_interp) hle_fatal("no lifted function at 0x%08X", va);
+     mach_enter();
+     regs_t saved; regs_save(&saved);
+     for (int i = nargs - 1; i >= 0; i--) PUSH32(g_esp, args[i]);
+     PUSH32(g_esp, RECOMP_RETADDR);
+-    f();
++    if (f) f(); else hle_guest_interp(va);
+     uint32_t eax = g_eax;
+     regs_load(&saved);
+     mach_leave();
+--- a/runtime/win32hle/win32hle.h
++++ b/runtime/win32hle/win32hle.h
+@@ -100,5 +100,8 @@
+  * machine lock around the call; nests, so a shim may call it while itself
+  * running inside the lifted model. */
+ uint32_t hle_call_guest(uint32_t va, int nargs, const uint32_t *args);
++/* Set by a host that interprets guest code instead of lifting it: hle_call_guest runs a VA with no
++ * lifted function through it. */
++extern void (*hle_guest_interp)(uint32_t va);
+ 
+ /* ---- the machine lock ----

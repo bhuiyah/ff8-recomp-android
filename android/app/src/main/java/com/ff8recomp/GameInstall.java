@@ -240,6 +240,32 @@ final class GameInstall {
         return d;
     }
 
+    /** Chocobo World (GitHub #28): Chocobo_EN.exe from beside FF8_EN.exe, when it is there. Optional:
+     *  a folder without it imports as before. */
+    private void chocoboWorld(Uri tree, String root, List<String> exeWhere) {
+        for (String where : exeWhere) {
+            int slash = where.lastIndexOf('/');
+            String[] dirs = slash < 0 ? new String[0] : where.substring(0, slash).split("/");
+            String[] names = java.util.Arrays.copyOf(dirs, dirs.length + 1);
+            names[dirs.length] = ChocoboWorld.EXE;
+            Doc d = path(tree, root, names);
+            if (d == null) continue;
+            File tmp = new File(game, ChocoboWorld.EXE + ".copy");
+            try {
+                copyDoc(tree, d.id, tmp);
+                if (ChocoboWorld.check(tmp) == null) {
+                    File old = ChocoboWorld.exe(game);
+                    if (old != null) old.delete();
+                    if (tmp.renameTo(new File(game, ChocoboWorld.EXE))) return;
+                }
+            } catch (IOException e) {
+                android.util.Log.w("FF8Import", "Chocobo_EN.exe not copied: " + e);
+            } finally {
+                tmp.delete();
+            }
+        }
+    }
+
     /** What to pick, said when the exe found is not the one the game is built from. */
     static final String WHICH_FOLDER = "FF8Recomp needs FINAL FANTASY VIII from Steam, English, unpatched: pick the "
             + "game's main folder in Steam's steamapps/common: \"FINAL FANTASY VIII\" (the 2013 release, with FF8_EN.exe "
@@ -310,6 +336,7 @@ final class GameInstall {
         }
         tmp.delete();
         if (err != null) return err;
+        chocoboWorld(tree, root, exeWhere);
         // (the Remastered, when it is here too, stays: Game files switches between them)
         copyTree(tree, datas.get(0).id, new File(game, "Data"), p, "Data");
         List<String> missing = missingFiles(ED_2013);

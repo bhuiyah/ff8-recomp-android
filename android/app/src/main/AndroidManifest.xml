@@ -61,6 +61,17 @@
             android:resizeableActivity="true"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|navigation|uiMode|density|smallestScreenSize|fontScale|locale|layoutDirection"
             android:launchMode="singleTask" />
+        <!-- Chocobo World (GitHub #28): the 2013 release's Chocobo_EN.exe, interpreted
+             (src/chocobo). Its own process: its memory sits at fixed addresses, so each start is
+             a fresh process, and it can run while the game's process does not. -->
+        <activity
+            android:name=".ChocoboActivity"
+            android:exported="false"
+            android:process=":chocobo"
+            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen"
+            android:screenOrientation="sensorLandscape"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|navigation|uiMode|density|smallestScreenSize"
+            android:launchMode="singleTask" />
         <!-- Swap screens (GitHub #41): the second-screen panels on the main display, the game on
              the other one. In the game's process; its own task, so it stays on the main display. -->
         <activity
