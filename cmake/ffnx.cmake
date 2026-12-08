@@ -80,6 +80,7 @@ add_library(ffnx STATIC ${FFNX_SOURCES}
   # 32-bit layout proof for every game struct (tools/ffnx_layout_check.py)
   "${FF7_ROOT}/src/ffnx_port/layout_asserts.cpp"
   "${FF7_ROOT}/src/ffnx_port/framegen.cpp"
+  "${FF7_ROOT}/src/ffnx_port/slang.cpp"   # RetroArch shader presets through librashader (FF7Recomp #114/#125)
   "${FF7_ROOT}/src/ffnx_port/framegen_game.cpp"
   # FFNx's patch API with recomp semantics (replaces FFNx's patch.cpp)
   "${FF7_ROOT}/src/ffnx_port/patch_recomp.cpp"

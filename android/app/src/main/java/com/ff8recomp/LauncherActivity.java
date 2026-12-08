@@ -67,7 +67,9 @@ public class LauncherActivity extends Activity {
      *  four times). 1 is the game's own speed; frame generation is what makes it smooth. */
     private static final int FPS_DEFAULT = 1;
 
-    private static final int PICK_GAME = 1, PICK_IRO = 2, PICK_FOLDER = 3, PICK_PSX = 4, PICK_STORAGE = 5, PICK_LOSSLESS = 6, PICK_CHOCOBO = 7, PICK_SHORTCUT_ICON = 8;
+    private static final int PICK_GAME = 1, PICK_IRO = 2, PICK_FOLDER = 3, PICK_PSX = 4, PICK_STORAGE = 5, PICK_LOSSLESS = 6, PICK_CHOCOBO = 7, PICK_SHORTCUT_ICON = 8, PICK_MODS_FOLDER = 9;
+    /** What the All files access detour was for: PICK_STORAGE (Custom folder) or PICK_MODS_FOLDER. */
+    private int accessFor = PICK_STORAGE;
     /** Settings > Storage > Custom folder sent the player to grant All files access: pick the folder when they are back. */
     private boolean wantStorageFolder;
 
@@ -76,6 +78,11 @@ public class LauncherActivity extends Activity {
     private void storageAccessBack() {
         wantStorageFolder = false;
         if (!Storage.allFilesAccess(this)) return;
+        if (accessFor == PICK_MODS_FOLDER) {
+            if (Storage.modsCustom(this) != null && Storage.modsProblem(this) == null) restartLauncher();
+            else pick(PICK_MODS_FOLDER);
+            return;
+        }
         if (Storage.place(this) == Storage.CUSTOM && Storage.customProblem(this) == null) restartLauncher();
         else pick(PICK_STORAGE);
     }
@@ -314,15 +321,15 @@ public class LauncherActivity extends Activity {
      *  when its notification's Continue runs without the launcher). */
     static synchronized DownloadQueue queueFor(android.content.Context c) {
         if (sQueue == null) {
-            final File files = new GameInstall(c).files;
-            sCatalog = new ModCatalog(files);
+            final File files = new GameInstall(c).files, modsRoot = Storage.modsRoot(c);   // may be its own folder
+            sCatalog = new ModCatalog(files, modsRoot);
             sCatalog.rebuild();
-            sDownloader = new ModDownloader(files, new ModLibrary(files).dir);
-            sQueue = new DownloadQueue(c, sCatalog, sDownloader, new File(files, "downloads"), (m, file, wasUpdate) -> {
+            sDownloader = new ModDownloader(modsRoot, new ModLibrary(modsRoot).dir);
+            sQueue = new DownloadQueue(c, sCatalog, sDownloader, new File(modsRoot, "downloads"), (m, file, wasUpdate) -> {
                 // a new mod is switched on (the library lists new files last, off); an update
                 // keeps its place, state and options
                 if (wasUpdate) return;
-                ModLibrary l = new ModLibrary(files);
+                ModLibrary l = new ModLibrary(modsRoot);
                 l.load();
                 // a ready-made setup waiting for it: its place, state and options in that profile (FF7Recomp 2.0)
                 try { if (l.placeDownloaded(m.id, file)) return; } catch (Exception e) { android.util.Log.w("FF7Recomp", "setup placement: " + e); }
@@ -340,7 +347,8 @@ public class LauncherActivity extends Activity {
         Reports.keepJavaCrashes(this);
         install = new GameInstall(this);
         build = new GameBuild(this);
-        library = new ModLibrary(install.files);
+        Storage.exportEnv(this);                       // the conflict check and trimmer read mods natively
+        library = new ModLibrary(Storage.modsRoot(this));
         queueFor(this);
         catalog = sCatalog;
         setups = new Setups(this, install.files);
@@ -360,6 +368,11 @@ public class LauncherActivity extends Activity {
             new android.os.Handler(getMainLooper()).post(() -> toastDialog(customProblem + ". Until that is fixed the "
                     + "launcher uses the app's own folder in internal storage, so your game files, mods and saves are "
                     + "missing. Settings > Storage > Custom folder asks for the access again."));
+        String modsProblem = customProblem == null ? Storage.modsProblem(this) : null;
+        if (modsProblem != null)
+            new android.os.Handler(getMainLooper()).post(() -> toastDialog(modsProblem + ". Until that is fixed your mods "
+                    + "are missing and the game starts without them. Settings > Storage > Mods folder asks for the access "
+                    + "again, or moves the mods back."));
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.HORIZONTAL);
@@ -1863,6 +1876,17 @@ public class LauncherActivity extends Activity {
             }
             col.addView(sg);
             if (place == Storage.CUSTOM) col.addView(small("Choose another folder", v -> customStorage()));
+            // FF7Recomp #120: the mods (with their lists and downloads) in a folder of their own
+            File mc = Storage.modsCustom(this);
+            col.addView(space(6));
+            col.addView(text("Mods folder", 16, TEXT));
+            col.addView(text(mc == null
+                    ? "Your mods are kept with the files above. You can keep them in a folder of their own instead, for "
+                      + "example on the SD card while the game stays in internal storage. Needs Android's \"All files access\"."
+                    : "Your mods, mod lists and mod downloads are in " + mc.getAbsolutePath()
+                      + (mc.isDirectory() ? " (" + ModDownloader.human(mc.getUsableSpace()) + " free)." : " (not there now)."), 14, DIM));
+            col.addView(small(mc == null ? "Choose a mods folder" : "Choose another mods folder", v -> modsFolder()));
+            if (mc != null) col.addView(small("Move the mods back", v -> moveMods(null)));
         }
         col.addView(space(10));
         col.addView(heading("Frame rate"));
@@ -2116,6 +2140,8 @@ public class LauncherActivity extends Activity {
             crtStyles.setVisibility(on ? View.VISIBLE : View.GONE);
         });
         col.addView(crtStyles);
+        col.addView(space(16));
+        slangSection(col);
         col.addView(space(16));
         frameGenSection(col);
         col.addView(space(16));
@@ -2742,6 +2768,135 @@ public class LauncherActivity extends Activity {
             requestPermissions(new String[] { android.Manifest.permission.POST_NOTIFICATIONS }, 9);
     }
 
+    // ---- RetroArch shader presets (SlangShaders, src/ffnx_port/slang.cpp; FF7Recomp #114/#125) ----
+
+    private String slangPreset() { return prefs.getString("slang_preset", ""); }
+
+    private void slangSection(LinearLayout col) {
+        col.addView(heading("RetroArch shaders"));
+        col.addView(text("Any RetroArch shader preset (.slangp): CRT-Royale, Guest's CRT shaders, handheld LCDs, upscalers and more, "
+                + "with their own settings. It takes the place of the CRT filter above on the main screen.", 14, DIM));
+        String cur = slangPreset();
+        boolean have = !cur.isEmpty() && new File(SlangShaders.root(install.files), cur).isFile();
+        col.addView(text("Shader: " + (have ? SlangShaders.label(cur) : "none"), 16, TEXT));
+        String[] st = SlangShaders.lastStatus(install.files);
+        if (have && st != null && !"on".equals(st[0]))
+            col.addView(text("Last time it did not run (" + st[0] + (st[2].isEmpty() ? "" : ": " + st[2]) + "). The game used its own picture instead.", 14, DIM));
+        boolean pack = SlangShaders.havePack(install.files);
+        col.addView(button(pack || !SlangShaders.presets(install.files).isEmpty() ? "Choose a shader…" : "Download RetroArch shaders (about 40 MB)",
+            v -> { if (pack || !SlangShaders.presets(install.files).isEmpty()) slangChooser(); else slangDownload(); }));
+        if (have) col.addView(small("Shader settings…", v -> slangParams(cur)));
+        if (have) col.addView(small("Turn the shader off", v -> { prefs.edit().putString("slang_preset", "").apply(); show("settings"); }));
+        if (pack) col.addView(small("Download RetroArch shaders again", v -> slangDownload()));
+        col.addView(text("Your own presets work too: copy their folder into Android/data/com.ff8recomp/files/shaders.", 13, DIM));
+    }
+
+    private void slangDownload() {
+        if (busy) return;
+        background(() -> {
+            progress("Downloading RetroArch shaders");
+            String err = SlangShaders.download(install.files, this::progress);
+            runOnUiThread(() -> show("settings"));
+            return err != null ? "Not downloaded: " + err : "RetroArch shaders downloaded. Choose one with Choose a shader.";
+        });
+    }
+
+    private void slangChooser() {
+        final java.util.List<String> all = SlangShaders.presets(install.files);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(16), dp(8), dp(16), 0);
+        android.widget.EditText search = new android.widget.EditText(this);
+        search.setHint("Search (crt, royale, guest, lcd...)");
+        search.setSingleLine(true);
+        box.addView(search);
+        final java.util.List<String> shown = new java.util.ArrayList<>(all);
+        final android.widget.ArrayAdapter<String> ad = new android.widget.ArrayAdapter<>(this, android.R.layout.simple_list_item_1);
+        Runnable fill = () -> {
+            String q = search.getText().toString().trim().toLowerCase(java.util.Locale.ROOT);
+            shown.clear();
+            ad.clear();
+            // every word typed must be in the shown name ("crt royale", "crt / crt-royale")
+            String[] words = q.isEmpty() ? new String[0] : q.split("[\\s/]+");
+            for (String p : all) {
+                String l = SlangShaders.label(p);
+                String ll = l.toLowerCase(java.util.Locale.ROOT);
+                boolean ok = true;
+                for (String w : words) if (!w.isEmpty() && !ll.contains(w)) { ok = false; break; }
+                if (ok) { shown.add(p); ad.add(l); }
+            }
+        };
+        fill.run();
+        android.widget.ListView list = new android.widget.ListView(this);
+        list.setAdapter(ad);
+        box.addView(list, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(360)));
+        search.addTextChangedListener(new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence c, int a, int b, int d) {}
+            public void onTextChanged(CharSequence c, int a, int b, int d) {}
+            public void afterTextChanged(android.text.Editable e) { fill.run(); }
+        });
+        final AlertDialog[] dlg = new AlertDialog[1];
+        list.setOnItemClickListener((parent, view, pos, id) -> {
+            if (pos < 0 || pos >= shown.size()) return;
+            prefs.edit().putString("slang_preset", shown.get(pos)).apply();
+            if (dlg[0] != null) dlg[0].dismiss();
+            show("settings");
+        });
+        dlg[0] = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Choose a shader (" + all.size() + ")")
+            .setView(box)
+            .setNegativeButton("Cancel", null)
+            .show();
+        ff(dlg[0]);
+    }
+
+    private void slangParams(String preset) {
+        final java.util.List<SlangShaders.Param> ps = SlangShaders.params(new File(SlangShaders.root(install.files), preset));
+        final java.util.Map<String, Float> changed = SlangShaders.decode(prefs.getString("slang_params:" + preset, ""));
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(16), dp(8), dp(16), dp(8));
+        if (ps.isEmpty()) box.addView(text("This shader has no settings.", 15, TEXT));
+        for (SlangShaders.Param p : ps) {
+            final float step = p.step > 0 ? p.step : (p.max - p.min) / 100f;
+            final int steps = step > 0 ? Math.max(1, Math.round((p.max - p.min) / step)) : 1;
+            Float v0 = changed.get(p.name);
+            final float start = v0 != null ? v0 : p.initial;
+            final TextView label = text("", 14, TEXT);
+            final java.util.function.Consumer<Float> show = v -> label.setText((p.desc.isEmpty() ? p.name : p.desc) + ": " + fmt(v));
+            show.accept(start);
+            box.addView(label);
+            android.widget.SeekBar bar = new android.widget.SeekBar(this);
+            bar.setMax(steps);
+            bar.setProgress(Math.round((start - p.min) / (step > 0 ? step : 1)));
+            bar.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+                public void onProgressChanged(android.widget.SeekBar b, int x, boolean user) {
+                    if (!user) return;
+                    float v = Math.min(p.max, p.min + x * step);
+                    if (Math.abs(v - p.initial) < step / 2) changed.remove(p.name); else changed.put(p.name, v);
+                    show.accept(v);
+                }
+                public void onStartTrackingTouch(android.widget.SeekBar b) {}
+                public void onStopTrackingTouch(android.widget.SeekBar b) {}
+            });
+            box.addView(bar);
+        }
+        android.widget.ScrollView sv = new android.widget.ScrollView(this);
+        sv.addView(box);
+        ff(new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(SlangShaders.label(preset))
+            .setView(sv)
+            .setPositiveButton("Save", (d, w) -> prefs.edit().putString("slang_params:" + preset, SlangShaders.encode(changed)).apply())
+            .setNeutralButton("Defaults", (d, w) -> prefs.edit().remove("slang_params:" + preset).apply())
+            .setNegativeButton("Cancel", null)
+            .show());
+    }
+
+    private static String fmt(float v) {
+        if (v == Math.rint(v)) return String.valueOf((int) v);
+        return String.format(java.util.Locale.ROOT, "%.3f", v).replaceAll("0+$", "");
+    }
+
     /** Settings > Display: frame generation with the player's own Lossless Scaling (GitHub #8). */
     private void frameGenSection(LinearLayout col) {
         col.addView(heading("Frame generation"));
@@ -2807,6 +2962,7 @@ public class LauncherActivity extends Activity {
         super.onActivityResult(req, res, data);
         if (res != RESULT_OK || data == null) return;
         if (req == PICK_STORAGE) { pickedStorageFolder(data.getData()); return; }
+        if (req == PICK_MODS_FOLDER) { pickedModsFolder(data.getData()); return; }
         if (req == PICK_SHORTCUT_ICON) { pinShortcut(shortcutProfile, data.getData()); return; }
         if (req == PICK_GAME) {
             // JobService (#53): the import goes on in the background, and Continue after a stop
@@ -2838,7 +2994,7 @@ public class LauncherActivity extends Activity {
                 if (data.getClipData() != null)
                     for (int k = 0; k < data.getClipData().getItemCount(); k++) picked.add(data.getClipData().getItemAt(k).getUri());
                 else if (data.getData() != null) picked.add(data.getData());
-                File inbox = new File(install.files, "downloads");
+                File inbox = new File(Storage.modsRoot(this), "downloads");
                 inbox.mkdirs();
                 java.util.List<String> added = new java.util.ArrayList<>(), failed = new java.util.ArrayList<>();
                 for (int k = 0; k < picked.size(); k++) {
@@ -3562,6 +3718,10 @@ public class LauncherActivity extends Activity {
             install.crtFilter = prefs.getBoolean("crt_filter", false);
             install.crtStyle = prefs.getInt("crt_style", 0);
             FrameGen.write(install.files, prefs.getBoolean("framegen", false) && FrameGen.dll(install.files).isFile());
+            {   // the RetroArch shader preset (Vulkan and OpenGL ES)
+                String sp = slangPreset();
+                SlangShaders.write(install.files, sp, SlangShaders.decode(prefs.getString("slang_params:" + sp, "")));
+            }
             install.analogControls = FF7_CONTROLLER_EXTRAS && prefs.getBoolean("analog_controls", false);
             install.resolutionScale = prefs.getInt("resolution", 0);
             install.openGl = prefs.getInt("renderer", 0) == 1;
@@ -4210,12 +4370,52 @@ public class LauncherActivity extends Activity {
                 .show());
     }
 
+    /** Settings > Storage > Mods folder (FF7Recomp #120): All files access first, then the folder. */
+    private void modsFolder() {
+        if (!canMoveStorage()) return;
+        accessFor = PICK_MODS_FOLDER;
+        if (Storage.allFilesAccess(this)) { pick(PICK_MODS_FOLDER); return; }
+        askAllFilesAccess("To keep your mods in a folder you choose");
+    }
+
+    /** The folder picked for Settings > Storage > Mods folder. */
+    private void pickedModsFolder(Uri tree) {
+        File to = Storage.treeToPath(tree);
+        String why = Storage.modsRefusal(this, to);
+        if (why != null) { toastDialog("Not moved. " + why); return; }
+        moveMods(to);
+    }
+
+    /** Move the mods to `to` (null: back with the game files), then restart the launcher. */
+    private void moveMods(File to) {
+        if (!canMoveStorage()) return;
+        File from = Storage.modsRoot(this);
+        long size = 0;
+        for (String k : Storage.MOD_DIRS) size += Storage.size(new File(from, k));
+        String where = to != null ? to.getAbsolutePath() : "the game files' folder (" + install.files.getAbsolutePath() + ")";
+        ff(new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setMessage("Move your mods, mod lists and mod downloads (" + ModDownloader.human(size) + ") to " + where
+                        + "? The launcher restarts when it is done.")
+                .setPositiveButton("Move", (d, w) -> background(() -> {
+                    Storage.moveMods(this, to, this::progress);
+                    runOnUiThread(this::restartLauncher);
+                    return null;
+                }))
+                .setNegativeButton("Cancel", null)
+                .show());
+    }
+
     /** Settings > Storage > Custom folder (GitHub #61): All files access first, then the folder. */
     private void customStorage() {
         if (!canMoveStorage()) return;
+        accessFor = PICK_STORAGE;
         if (Storage.allFilesAccess(this)) { pick(PICK_STORAGE); return; }
+        askAllFilesAccess("To keep your files in a folder you choose");
+    }
+
+    private void askAllFilesAccess(String why) {
         ff(new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                .setMessage("To keep your files in a folder you choose, FF8Recomp needs Android's \"All files access\" "
+                .setMessage(why + ", FF8Recomp needs Android's \"All files access\" "
                         + "(apps can only use their own Android/data folder without it). Turn it on for FF8Recomp on the "
                         + "next screen, then go back and pick the folder.")
                 .setPositiveButton("Continue", (d, w) -> {

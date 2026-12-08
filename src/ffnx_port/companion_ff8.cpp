@@ -4,6 +4,7 @@
 // (FFNx ff8/save_data.h, the game keeps it live) and its kernel.bin text (ff8/kernel.h).
 #include <sys/uio.h>
 #include <unistd.h>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -109,6 +110,34 @@ bool safe_read(uint32_t va, void *out, size_t n) {
 battle_slot slot_at(unsigned i) {
     return { (const uint8_t *)ff8_externals.battle_char_struct_dword_1D27B10 + i * SLOT_SIZE };
 }
+
+// ---- Battle HP as of the hits shown (FF7Recomp 2.0.29 parity: "health bars aren't spoiling").
+// The battle slots' HP drops when an action's damage is worked out, before its animation: 2.7 s
+// before the number for a Jelleye hit on Rinoa, 1.65 s for Zell's punch (Thor, Remastered).
+// Party: the game's own HP window keeps the HP it shows (u16 at 0x1D76946 + 0x6C per member) and
+// changes it when the damage number appears; that value is used once it has agreed with the
+// slot in this battle (else, or if it disagrees for 8 s, the slot's HP). Enemies: the game shows
+// no HP of theirs, so a drop is held back 1.8 s (longer than the gaps seen on attacks: the bar
+// moves just after the number, never before); a rise shows at once.
+constexpr uint32_t k_shown_hp = 0x1D76946, k_shown_stride = 0x6C;
+using hp_clock = std::chrono::steady_clock;
+struct HpView { unsigned shown = 0; bool trusted = false; bool known = false; hp_clock::time_point since; };
+HpView g_hp_view[8];
+unsigned hp_as_shown(unsigned i, unsigned hp, unsigned mhp) {
+    HpView &v = g_hp_view[i];
+    const auto now = hp_clock::now();
+    if (i < 3) {
+        uint16_t sh = 0;
+        if (!safe_read(k_shown_hp + k_shown_stride * i, &sh, sizeof sh) || sh > mhp) return hp;
+        if (sh == hp) { v.trusted = true; v.since = now; return hp; }
+        if (!v.trusted || now - v.since > std::chrono::seconds(8)) return hp;
+        return sh;
+    }
+    if (!v.known || hp >= v.shown) { v.shown = hp; v.known = true; v.since = now; return hp; }
+    if (now - v.since >= std::chrono::milliseconds(1800)) { v.shown = hp; v.since = now; }
+    return v.shown;
+}
+void hp_view_reset() { for (HpView &v : g_hp_view) v = HpView(); }
 
 // ---- place names: the game's menu/areames.dc1 (what its save list shows), by the savemap's
 // location id: a u16 count, u16 offsets, FF8 text. 0x0E nn in it is a name from main's
@@ -238,6 +267,7 @@ std::string ff8_companion_snapshot() {
     const int mode = gm ? (int)gm->driver_mode : -1;
     static bool in_game = false;
     if (mode == MODE_FIELD || mode == MODE_BATTLE || mode == MODE_WORLDMAP) in_game = true;
+    if (mode != MODE_BATTLE) hp_view_reset();   // each battle starts afresh
     else if (mode == MODE_MAIN_MENU || mode == MODE_CREDITS || mode == MODE_GAMEOVER) in_game = false;
     if (!in_game) return "{\"ready\":0}";
 
@@ -279,7 +309,7 @@ std::string ff8_companion_snapshot() {
         if (mode == MODE_BATTLE && ff8_externals.battle_char_struct_dword_1D27B10) {   // the battle's own numbers
             const battle_slot s = slot_at(slot);
             if (s.com_id() != 0xFF && s.max_hp() > 0 && s.max_hp() < 100000) {
-                hp = s.hp(); mhp = s.max_hp();
+                hp = hp_as_shown(slot, s.hp(), s.max_hp()); mhp = s.max_hp();   // drops with the hit, not before
                 if (s.max_atb() > 0) atb = (int)(std::min(s.atb(), s.max_atb()) * 65535ull / s.max_atb());
             }
         }
@@ -383,13 +413,14 @@ std::string ff8_companion_snapshot() {
         for (unsigned i = 3; i < 8; i++) {
             const battle_slot s = slot_at(i);
             if (s.com_id() == 0xFF || s.max_hp() == 0 || s.max_hp() > 10000000 || !s.info()) continue;
-            if (s.status1() & 1) continue;                     // KO'd: gone from the battle
+            const unsigned shown_hp = hp_as_shown(i, s.status1() & 1 ? 0 : s.hp(), s.max_hp());
+            if ((s.status1() & 1) && shown_hp == 0) continue;  // KO'd: gone from the battle (once the hit is shown)
             // a slot the game is still filling can hold anything here (0x10202 was seen): not a pointer yet
             uint32_t name_va = 0;
             char name[25] = {};
             if (!safe_read(s.info(), &name_va, sizeof name_va) || !safe_read(name_va, name, sizeof name - 1)) continue;
             snprintf(b, sizeof b, "%s{\"slot\":%u,\"lv\":%u,\"hp\":%u,\"mhp\":%u,", first ? "" : ",", i - 3, (unsigned)s.level(),
-                     s.hp(), s.max_hp());
+                     shown_hp, s.max_hp());   // drops with the hit, not before
             j += b;
             kv(j, "name", text(name, 24));
             std::string weak, absorb, nul, half;
@@ -419,3 +450,4 @@ std::string ff8_companion_snapshot() {
     j += "\"layout\":[]}";
     return j;
 }
+

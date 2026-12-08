@@ -24,9 +24,11 @@ extern "C" void ffnx_bridge_register(void) {
 }
 
 void framegen_init();                                                       // framegen.cpp
+void slang_init();                                                          // slang.cpp
 extern "C" int ff7_ffnx_attach(void) {
     std::fprintf(stderr, "[ffnx] DllMain(DLL_PROCESS_ATTACH)\n");
     framegen_init();   // before the renderer starts
+    slang_init();      // RetroArch shader preset, if one is chosen
     BOOL ok = DllMain(FFNX_MODULE, DLL_PROCESS_ATTACH, nullptr);
     ffnx_recomp_report();
     std::fprintf(stderr, "[ffnx] DllMain returned %d\n", (int)ok);

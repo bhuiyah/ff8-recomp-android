@@ -71,11 +71,13 @@ and I would rather you know before you install it.
 - Save states (Select+L1 saves, Select+R1 loads; the buttons can be changed), on top of the game's own saves.
 - Mods: Junction VIII's catalogs (the Tsunamods catalog is subscribed to by default) and
   `.iro`/`.iroj` files, installed and switched on in the launcher. Mods that patch the game's
-  code (`.hext`) work; mods that carry Windows DLLs are skipped.
+  code (`.hext`) work; mods that carry Windows DLLs are skipped. The mods can live in a folder of
+  their own, for example on the SD card (Settings > Storage > Mods folder).
 - Dual-screen devices (the Thor's lower screen): the party's HP, junctions, magic, GFs, items
   and Triple Triad cards, enemy HP in battles, and buttons for 2x speed, random battles off,
   save states and the menu. In battle the HP goes on the top screen, over the battle, and the
   lower screen is a touch battle menu (commands, lists and targets; More shows the panels).
+  The HP shown drops with the hit, as the game's own battle window shows it, not when the action starts.
   Each command keeps its place from character to character, the side an action is for gets the
   big target buttons, and the D-pad moves through the lists and targets in the lower screen's order.
 - One screen: the same panels below or beside the game, or over part of it with a small button
@@ -88,6 +90,11 @@ and I would rather you know before you install it.
   save states, problem reports. Quick Launch (opening the app starts the game), a home-screen
   shortcut per mod profile, and a portrait layout for devices held upright.
 - Frame skipping to keep normal speed when a device can't draw every frame (Settings > Performance).
+- RetroArch shader presets (Settings > Display > RetroArch shaders, Vulkan and OpenGL ES): any `.slangp`
+  (CRT-Royale, Guest's CRT shaders, handheld LCDs, upscalers...), run by
+  [librashader](https://github.com/SnowflakePowered/librashader). The launcher downloads RetroArch's
+  shader pack, lists its presets with a search, and has a slider for each preset parameter; your own
+  presets go in `Android/data/com.ff8recomp/files/shaders`.
 
 ## Playing
 
@@ -188,6 +195,7 @@ FF8Recomp is GPL-3.0 (it links FFNx). It builds on:
 [SoLoud](https://github.com/jarikomppa/soloud) (zlib) and [vgmstream](https://github.com/vgmstream/vgmstream) (ISC),
 [rcheevos](https://github.com/RetroAchievements/rcheevos) (MIT),
 the [LZMA SDK](https://www.7-zip.org/sdk.html) (public domain),
+[librashader](https://github.com/SnowflakePowered/librashader) (MPL-2.0; RetroArch shader presets),
 [FFmpeg](https://ffmpeg.org/) (LGPL).
 The APK also carries, for the on-device build: [LLVM/clang and lld](https://llvm.org/) (Apache-2.0
 with LLVM exceptions), [Python for Android](https://www.python.org/downloads/android/) (PSF),

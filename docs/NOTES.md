@@ -695,3 +695,28 @@ repository.
   profile shortcut intent (cold and warm with NEW_TASK|CLEAR_TOP; a missing profile says so), report
   "Write test: OK". Not tested: the portrait launcher (needs the device turned), pinning a real shortcut,
   an SD-card move.
+
+## 2026-12-08: 0.4.18 -- FF7Recomp 2.0.18/2.0.28/2.0.29 parity
+- RetroArch shader presets (FF7 #114 Vulkan, #125 OpenGL ES): FF7's src/ffnx_port/slang.cpp as is
+  (names keep the ff7_ prefix), bgfx patches 0008 (Vulkan) and 0009 (GL) = FF7's 0010/0011 (0008 with
+  FF8's ff8_fg_ context), FFNx renderFrame edit in tools/ffnx_edit_ff8.py (applied by hand),
+  librashader.so in the kit (not in the lift hash; tools/build_librashader.sh, built copy taken from
+  FF7's build/librashader), SlangShaders.java + Settings > RetroArch shaders.
+  Thor (Remastered): crt-geom on Vulkan and crt-royale on OpenGL ES draw, status "on"; chooser
+  (2663 presets from FF7's downloaded pack, copied on the device) and parameter sliders open.
+- Mods folder (FF7 #120): Storage.modsRoot/modsCustom/moveMods/exportEnv as FF7; the game gets
+  FF7_MODS_DIR (profile.xml, hext_status.txt: ff8_boot.c, ff8_hext.cpp) and FF7_FILES_DIR
+  (game/FFNx.toml in mods.cpp files_dir). Thor: Settings > Storage > Mods folder shows, and Choose
+  asks for All files access; the move itself was NOT run (All files access is not granted to
+  FF8Recomp on the Thor and was left so).
+- HP at impact (FF7 2.0.29, user request): traced on the Thor (Esthar, Jelleye). The battle slots'
+  HP (+0x18) drops when the damage is worked out: Jelleye on Rinoa 2.7 s before the "80", Zell's
+  punch 1.65 s before its "230" (Squall's gunblade about at once). The game's own HP window keeps
+  the HP it shows at u16 0x1D76946 + 0x6C per party member (copies at 0x1CFF172 + 0x1D0 per member)
+  and changes it with the damage number (Rinoa: +2.67 s, number at +2.75 s). companion_ff8.cpp
+  hp_as_shown: party = that value once it has matched the slot in this battle (else, or after 8 s
+  of disagreement, the slot); enemies (no shown HP in FF8; no clean damage-number signal found in
+  0x1800000-0x1E00000 by value or in 0x1D70000-0x1D80000 by byte flips) = drops held 1.8 s, rises at
+  once; a KO'd enemy stays listed until its held HP reaches 0. Thor video: Squall 2101 -> 1697 and
+  Rinoa 64 -> 264 change with the game's window (for an enemy spell ~0.75 s before its "404", as the
+  game's own window does).

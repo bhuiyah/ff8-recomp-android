@@ -50,6 +50,13 @@ std::string join(const std::string &a, const std::string &b) {
     if (b.empty()) return a;
     return a.back() == '/' ? a + b : a + "/" + b;
 }
+
+// <files> (game/ ...): next to the mods folder, or FF7_FILES_DIR when the mods are in a folder
+// of their own (Settings > Storage > Mods folder).
+std::string files_dir(const std::string &base) {
+    if (const char *fd = std::getenv("FF7_FILES_DIR"); fd && *fd) return fd;
+    return join(base, "..");
+}
 void mkdirs(const std::string &path) {
     for (size_t i = 1; i <= path.size(); i++) {
         if (i == path.size() || path[i] == '/') {
@@ -434,7 +441,7 @@ extern "C" int ff7_mods_load(const char *profile_path, const char *cache_dir) {
         size_t a = s.find_first_not_of(" \t\r\n\""), b = s.find_last_not_of(" \t\r\n\"");
         return a == std::string::npos ? std::string() : s.substr(a, b - a + 1);
     };
-    if (std::FILE *tf = std::fopen(join(base, "../game/FFNx.toml").c_str(), "rb")) {
+    if (std::FILE *tf = std::fopen(join(files_dir(base), "game/FFNx.toml").c_str(), "rb")) {
         char line[512];
         while (std::fgets(line, sizeof line, tf)) {
             std::string l = line;
