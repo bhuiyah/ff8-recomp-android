@@ -78,7 +78,9 @@ and I would rather you know before you install it.
   save states and the menu. In battle the HP goes on the top screen, over the battle, and the
   lower screen is a touch battle menu (commands, lists and targets; More shows the panels).
   The HP shown drops with the hit, as the game's own battle window shows it, not when the action starts.
-  Each command keeps its place from character to character, the side an action is for gets the
+  The commands are laid out like the game's own menu (one column, the Limit to the right of Attack),
+  so the D-pad moves the highlight the way the buttons look; "Always the full view" starts battles
+  with the panels shown. Each command keeps its place from character to character, the side an action is for gets the
   big target buttons, and the D-pad moves through the lists and targets in the lower screen's order.
 - One screen: the same panels below or beside the game, or over part of it with a small button
   over the game or a controller button (Start, L3 or R3).

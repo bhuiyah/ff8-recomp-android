@@ -720,3 +720,17 @@ repository.
   once; a KO'd enemy stays listed until its held HP reaches 0. Thor video: Squall 2101 -> 1697 and
   Rinoa 64 -> 264 change with the game's window (for an enemy spell ~0.75 s before its "404", as the
   game's own window does).
+
+## 2026-12-08: 0.4.19 -- FF7Recomp 2.0.30 parity (Reddit)
+- Bottom-screen battle commands in the game's own layout: FF8's command menu is one column of four
+  rows (Up / Down; 0x1D76843 the row) and holding Right on Attack shows the Limit. CompanionView
+  drawCommands drew Attack (or the Limit) across the top and rows 2-4 two to a row, so the D-pad
+  moved the highlight across the buttons in a different order. Now: Attack on the first row with the
+  Limit to its right when ready, rows 2-4 one to a row below, empty places kept. Taps unchanged
+  (BM_CMD row / BM_LIMIT; battle_menu_ff8.cpp steers by Up / Down and holds Right for the Limit).
+- Settings > Screen > Battle menu "Always the full view" (battle_menu_full, TestControl key too):
+  battles start with More already pressed (bmMore = bmFull outside battles).
+- Thor (Remastered, Centra, Jelleye): the commands draw as one column (Rinoa: Attack, GF, Magic,
+  Item); D-pad Down three times moved the gold outline GF -> Magic -> Item, row by row. With
+  battle_menu_full on, the battle opened in the full view (header, tabs, enemy, party, deck, Close).
+  Not tested: the Limit button beside Attack (no Limit was ready).

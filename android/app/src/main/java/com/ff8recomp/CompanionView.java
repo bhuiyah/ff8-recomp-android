@@ -366,7 +366,7 @@ public class CompanionView extends View {
         float deckH = deck ? (nar ? 212 * u : 110 * u) : 0, deckT = deck ? H - pad - deckH : H;
 
         JSONArray layout = state.optJSONArray("layout");
-        if (!battle) bmMore = false;
+        if (!battle) bmMore = bmFull;   // each battle starts as Settings chose (FF7Recomp 2.0.30)
         JSONObject bmOnly = battle && battleMenuOn && ff8() && !bmMore && onHide == null && (layout == null || layout.length() == 0)
                 ? state.optJSONObject("bm") : null;
         if (bmOnly != null) {
@@ -1320,6 +1320,10 @@ public class CompanionView extends View {
     /** Settings > Screen: the game's own battle windows left off the top screen while the menu is here. */
     private boolean battleMenuHideTop = true;
     void setBattleMenuHideTop(boolean on) { battleMenuHideTop = on; }
+    /** Settings > Screen > Battle menu "Always the full view" (FF7Recomp 2.0.30, Reddit): battles start
+     *  with the header, tabs, party and touch deck around the commands (More already pressed). */
+    private boolean bmFull;
+    void setBattleMenuFull(boolean on) { bmFull = on; if (!battleNow) bmMore = on; }
 
     private static final class Hit {
         final RectF box; final int kind, a, b;
@@ -1618,49 +1622,50 @@ public class CompanionView extends View {
         if (cmds == null || cmds.length() == 0) return;
         float gap = 12 * u;
         JSONObject first = cmds.optJSONObject(0);
-        // Every button keeps its place from character to character (FF7Recomp 2.0.24): the game's
-        // rows 2-4 have fixed cells (row 2 | row 3, row 4 | Attack when the Limit takes the top),
-        // and a row a character has nothing in is a faint empty outline, so nothing moves when the
-        // turn passes to someone with fewer commands.
-        int[] cellCmd = { 1, 2, 3, limitReady ? 0 : -1 };   // the game's command row in each cell
+        // The game's own command menu (FF7Recomp 2.0.30, Reddit): one column of four rows, Up / Down
+        // between them, and the Limit to the right of Attack (holding Right on Attack shows it). The
+        // buttons are laid out the same way, so the D-pad and stick move the highlight the way the
+        // buttons look. A row a character has nothing in is a faint empty outline, so nothing moves
+        // when the turn passes to someone with fewer commands.
         JSONObject o0 = cmds.optJSONObject(cc);
         // what targeting will say it is for (the Limit tapped a moment ago keeps its name)
         if (o0 != null && android.os.SystemClock.uptimeMillis() - bmLimitPicked > 3000) { bmPicked = o0.optString("n"); bmPickedElem = 0; }
-        // Sizes from the room there is (FF7Recomp 2.0.21): the rows share it with the first command
-        // (1.35 times a row), each within limits, and the block sits centred above Back / More.
+        // Sizes from the room there is (FF7Recomp 2.0.21): four rows, the first a little taller,
+        // each within limits, the block centred above Back / More.
         float smallH = 76 * u;
-        int per = 2, rows = 2;
-        float room = body.height() - smallH - gap * (rows + 2);
-        float unit = room / (rows + 1.35f);
-        float rowH = Math.max(70 * u, Math.min(170 * u, unit));
-        float bigH = Math.max(90 * u, Math.min(230 * u, unit * 1.35f));
-        float block = bigH + gap + rows * rowH + Math.max(0, rows - 1) * gap;
+        int rows = 4;
+        float room = body.height() - smallH - gap * (rows + 1);
+        float unit = room / (rows + 0.25f);
+        float rowH = Math.max(64 * u, Math.min(150 * u, unit));
+        float bigH = Math.max(80 * u, Math.min(190 * u, unit * 1.25f));
+        float block = bigH + (rows - 1) * (rowH + gap);
         float y = body.top + Math.max(0, (body.height() - smallH - gap - block) / 2);
-        // the first command (Attack, or the Limit when it is ready) across the top
-        RectF big = new RectF(body.left + body.width() * 0.05f, y, body.right - body.width() * 0.05f, y + bigH);
+        float left = body.left + body.width() * 0.05f, right = body.right - body.width() * 0.05f;
+        // the first row: Attack, and the Limit to its right when it is ready (Right in the game)
+        RectF atk = new RectF(left, y, limitReady ? (left + right) / 2 - gap / 2 : right, y + bigH);
+        if (first != null) {
+            bmButton(c, atk, cmdColor(first.optString("n")), false, first.optString("n"), (limitReady ? 44 : 52) * u, u, cc == 0);
+            bmHits.add(new Hit(atk, BM_CMD, 0, 0));
+        } else emptySlot(c, atk, u);
         if (limitReady) {
             JSONObject lim = bm.optJSONObject("limit");
             String ln = lim != null ? lim.optString("n") : "";
             bmLimitName = ln.isEmpty() ? "Limit Break" : ln;
-            bmButton(c, big, 0xFFC8322F, true, bmLimitName, 52 * u, u, false);
-            bmHits.add(new Hit(big, BM_LIMIT, 0, 0));
-        } else if (first != null) {
-            bmButton(c, big, cmdColor(first.optString("n")), false, first.optString("n"), 52 * u, u, cc == 0);
-            bmHits.add(new Hit(big, BM_CMD, 0, 0));
+            RectF lb = new RectF((left + right) / 2 + gap / 2, y, right, y + bigH);
+            bmButton(c, lb, 0xFFC8322F, true, bmLimitName, 40 * u, u, false);
+            bmHits.add(new Hit(lb, BM_LIMIT, 0, 0));
         }
         y += bigH + gap;
-        // the other rows two to a row, each in its own cell
-        float w = (body.width() - gap * (per - 1)) / per;
-        for (int k = 0; k < cellCmd.length; k++) {
-            int i = cellCmd[k];
-            float x = body.left + (k % per) * (w + gap), ty = y + (k / per) * (rowH + gap);
-            RectF b = new RectF(x, ty, x + w, ty + rowH);
-            JSONObject o = i >= 0 && i < cmds.length() ? cmds.optJSONObject(i) : null;
+        // the game's rows 2-4 below it, one to a row
+        for (int i = 1; i < rows; i++) {
+            RectF b = new RectF(left, y, right, y + rowH);
+            y += rowH + gap;
+            JSONObject o = i < cmds.length() ? cmds.optJSONObject(i) : null;
             if (o == null || o.optInt("id") == 0 || o.optString("n").isEmpty()) {
-                if (k < 3) emptySlot(c, b, u);          // a command place this character doesn't have
+                emptySlot(c, b, u);          // a command place this character doesn't have
                 continue;
             }
-            bmButton(c, b, cmdColor(o.optString("n")), false, o.optString("n"), 38 * u, u, cc == i);
+            bmButton(c, b, cmdColor(o.optString("n")), false, o.optString("n"), 40 * u, u, cc == i);
             bmHits.add(new Hit(b, BM_CMD, i, 0));
         }
         // Back (the game's Cancel: the next ready member) and More / Close; FF8 has no rows to change
