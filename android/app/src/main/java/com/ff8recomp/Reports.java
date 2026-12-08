@@ -170,6 +170,8 @@ final class Reports {
         File root = Storage.root(c);
         s.append("Files: ").append(root.getAbsolutePath()).append(Storage.place(c) == Storage.CUSTOM ? " (custom folder" + (Storage.customProblem(c) != null ? ", unusable: " + Storage.customProblem(c) : "") + ")" : Storage.onSd(c) ? " (SD card)" : "").append(", ")
          .append(root.getUsableSpace() >> 20).append(" MB free\n");
+        String wt = Storage.probe(root);   // write, read back, delete 4 MB there (FF7Recomp #120)
+        s.append("Write test: ").append(wt == null ? "OK" : "FAILED: " + wt).append("\n");
         File[] game = new File(root, "game").listFiles();
         s.append("Game folder: ").append(game == null ? "missing" : game.length + " entries").append("\n\n");
 

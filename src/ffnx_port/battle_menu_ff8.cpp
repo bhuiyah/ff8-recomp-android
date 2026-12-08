@@ -30,10 +30,13 @@
 //              per slot: 0-2 party, 3-7 enemies), +0xE u16 the ones it can move to. It keeps its
 //              values after a choice: choosing is when the game draws its hand over the battle
 //              (companion_render.cpp ff8_hand_seen) or a list waits for its target.
+#include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <cstdint>
 #include <cstring>
 #include <string>
+#include <vector>
 #include "common.h"
 #include "globals.h"
 #include "ff8.h"
@@ -144,6 +147,7 @@ struct Steer {
     int nseen = 0;
     int held = 0;                       // the Limit: frames Right has been held
     int oks = 0;                        // OK presses so far (the game drops presses while an attack plays)
+    bool move_only = false;             // the D-pad's moves (ff8_bm_filter_pad): no OK at the goal
 } g;
 
 void press(unsigned short b, bool fin) { ff7_platform_pad_inject(b); g.phase = 1; g.timer = k_hold; g.final_press = fin; }
@@ -251,8 +255,14 @@ std::string ff8_bm_json() {
         j += ",\"spell\":";
         esc_append(j, magic_name(spell));
     }
+    // the side the hand starts on when targeting opens (the game's choice from the action's
+    // target flags: the enemies for Attack and attack magic, the party for Cure or a Potion)
+    static bool was_tgt = false;
+    static int start_side = 1;
+    if (view[0] == 't' && !was_tgt) start_side = (tcur & 0xF8) ? 1 : (tcur & 7) ? 0 : 1;
+    was_tgt = view[0] == 't';
     if (view[0] == 't') {
-        snprintf(b, sizeof b, ",\"tgt\":{\"cur\":%u,\"can\":%u}", tcur, tcan);
+        snprintf(b, sizeof b, ",\"tgt\":{\"cur\":%u,\"can\":%u,\"side\":%d}", tcur, tcan, start_side);
         j += b;
     }
     if (g.goal != G_NONE) j += ",\"busy\":1";
@@ -307,6 +317,7 @@ extern "C" void ff8_bm_tick() {
         if (cur / 4 > s.a / 4) { press(PAD_LEFT, false); return; }
         if (cur < s.a) { press(PAD_DOWN, false); return; }
         if (cur > s.a) { press(PAD_UP, false); return; }
+        if (s.move_only) { s.goal = G_NONE; return; }
         if (++s.oks > k_max_oks) { s.goal = G_NONE; return; }
         press(PAD_OK, false);     // again while the list stays (a dropped press)
         return;
@@ -340,6 +351,7 @@ extern "C" void ff8_bm_tick() {
             return;
         }
         if (cur & (1u << s.a)) {  // again while still choosing (a dropped press)
+            if (s.move_only) { s.goal = G_NONE; return; }
             if (s.oks == 0) std::fprintf(stderr, "[bm] target %d reached after %d steps\n", s.a, s.steps);
             if (++s.oks > k_max_oks) { s.goal = G_NONE; return; }
             press(PAD_OK, false);
@@ -370,4 +382,156 @@ extern "C" void ff8_bm_tick() {
     default:
         s.goal = G_NONE;
     }
+}
+
+// ---- the D-pad in the bottom screen's battle menu (FF7Recomp 2.0.22) ------------------------
+// With the battle menu on the bottom screen, the D-pad moved the game's own cursor laid out as the
+// game draws it on the top screen: the target hand by where everyone stands and the lists four rows
+// a page (Left / Right turn the page), with the item list's empty places kept. The bottom screen
+// lists the targets top to bottom (enemies, then the party) and only the entries there are, one or
+// two to a row, so the cursor seemed to jump around there. While the bottom screen draws the battle
+// menu, the D-pad in a list or a one-target choice now moves through the bottom screen's own
+// order, and the game's cursor is steered there (as a tap is, without the OK). Left / Right still
+// switch the target side as in the game; the command menu, Draw and Stock / Cast keep the game's
+// layout (the same on both screens).
+namespace {
+std::atomic<long long> g_layout_ms{0};   // when the bottom screen last drew the battle menu
+std::atomic<int> g_layout_per{2};        // its list entries per row
+
+long long now_ms() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+// The list's entries that the bottom screen shows, as the game's cursor indexes them: Magic and GF
+// list only what there is; Item keeps 32 places, the empty ones left out of the bottom screen.
+std::vector<int> shown_entries() {
+    std::vector<int> v;
+    const int last = rd<uint8_t>(k_list + 0x20);
+    const bool items = rd<uint32_t>(k_list) == k_item_list;
+    for (int i = 0; i <= last && i < 64; i++) {
+        if (items) {
+            if (i >= 32) break;
+            const uint32_t e = k_items + 5 * i;
+            if (!rd<uint8_t>(e) || !rd<uint8_t>(e + 1) || (rd<uint8_t>(e + 2) & 0x80)) continue;
+        }
+        v.push_back(i);
+    }
+    return v;
+}
+
+void move_in_list(unsigned short dir) {
+    const std::vector<int> v = shown_entries();
+    if (v.empty()) return;
+    const int at = (g.goal == G_LIST && g.move_only) ? g.a : rd<uint8_t>(k_list + 0x1C);   // presses add up while it steers
+    int k = 0;
+    while (k + 1 < (int)v.size() && v[k] < at) k++;                   // an empty place: the next entry
+    const int per = g_layout_per.load() >= 2 ? 2 : 1;
+    int to = k;
+    if (dir & PAD_DOWN) to = k + per;
+    else if (dir & PAD_UP) to = k - per;
+    else if (dir & PAD_RIGHT) to = per == 2 && (k % 2) == 0 ? k + 1 : k;
+    else if (dir & PAD_LEFT) to = per == 2 && (k % 2) == 1 ? k - 1 : k;
+    if (to < 0 || to >= (int)v.size() || to == k) return;              // the ends stay put
+    Steer s;
+    s.goal = G_LIST; s.a = v[to]; s.move_only = true;
+    g = s;
+}
+
+// Targets: the bottom screen lists the enemies (slots 3-7), then the party (0-2). The target
+// window's hand (+0xC, a bit per slot) is set as the game's own moves leave it; if the game puts
+// it back (it keeps the place somewhere else too), the hand is steered there by presses instead.
+bool g_tgt_direct = true;        // writing the window's hand works (until seen otherwise)
+int g_tgt_written = -1;          // the slot last written, checked on the next press
+uint32_t g_tgt_window;
+
+// An enemy slot someone stands in (the target window's mask has the empty ones too): as the
+// panels' enemy list (companion_ff8.cpp) decides it.
+bool enemy_here(int a) {
+    const uint8_t *base = (const uint8_t *)ff8_externals.battle_char_struct_dword_1D27B10;
+    if (!base) return false;
+    const uint8_t *p = base + 0xD0 * a;
+    uint32_t info, mhp; uint16_t st1;
+    std::memcpy(&info, p, 4); std::memcpy(&mhp, p + 0x1C, 4); std::memcpy(&st1, p + 0x80, 2);
+    return p[0xBB] != 0xFF && info && mhp && mhp <= 10000000 && !(st1 & 1);
+}
+
+void move_target(unsigned short dir, uint16_t cur, uint16_t can) {
+    std::vector<int> order;
+    for (int a = 3; a < 8; a++) if ((can & (1u << a)) && enemy_here(a)) order.push_back(a);
+    for (int a = 0; a < 3; a++) if (can & (1u << a)) order.push_back(a);
+    if (order.empty()) return;
+    int at = -1;
+    for (int a = 0; a < 8; a++) if (cur & (1u << a)) { at = a; break; }
+    if (g.goal == G_TARGET && g.move_only) at = g.a;                  // presses add up while it steers
+    int k = 0;
+    while (k < (int)order.size() && order[k] != at) k++;
+    if (k == (int)order.size()) k = 0;
+    const int to = (dir & PAD_DOWN) ? k + 1 : k - 1;
+    if (to < 0 || to >= (int)order.size()) return;
+    const int slot = order[to];
+    if (g_tgt_direct) {
+        if (g.goal == G_TARGET) g.goal = G_NONE;
+        g_tgt_window = k_tgt_windows + k_tgt_stride * rd<uint8_t>(k_tgt_index);
+        *(volatile uint16_t *)(uintptr_t)(g_tgt_window + 0xC) = (uint16_t)(1u << slot);
+        g_tgt_written = slot;
+        std::fprintf(stderr, "[bm] D-pad: hand 0x%X -> slot %d (window %u)\n", cur, slot, rd<uint8_t>(k_tgt_index));
+        return;
+    }
+    Steer s;
+    s.goal = G_TARGET; s.a = slot; s.move_only = true;
+    g = s;
+}
+}  // namespace
+
+// From CompanionView each time it draws the battle menu: its list entries per row.
+extern "C" void ff8_bm_layout(int per) { g_layout_per.store(per); g_layout_ms.store(now_ms()); }
+
+// The real pad's buttons on their way to the game (src/android/ff8_android_main.cpp): the D-pad
+// taken over as above; everything else passes.
+extern "C" unsigned short ff8_bm_filter_pad(unsigned short in) {
+    static unsigned short prev = 0;
+    static long long next_repeat = 0;
+    const unsigned short dirs = in & (PAD_UP | PAD_DOWN | PAD_LEFT | PAD_RIGHT);
+    const long long now = now_ms();
+    struct game_mode *m = getmode_cached();
+    bool active = now - g_layout_ms.load() < 500 && m && m->driver_mode == MODE_BATTLE;
+    bool target = false, list = false;
+    uint16_t cur = 0, can = 0;
+    int slot;
+    if (active) {
+        active = menu_open(&slot) && rd<uint8_t>(k_state) == 0x16;
+        if (active) {
+            const uint32_t h = rd<uint32_t>(k_list);
+            list = list_open() && (h == k_magic_list || h == k_item_list || h == k_gf_list);
+            target = !list && targeting(&cur, &can) && __builtin_popcount(cur) == 1;   // one target (not all)
+            active = list || target;
+        }
+        if (active && target && !(dirs & (PAD_UP | PAD_DOWN))) active = false;   // Left / Right: the game's
+    }
+    // the hand written on the last press: did the game keep it?
+    if (g_tgt_written >= 0 && target) {
+        const uint16_t now_cur = rd<uint16_t>(g_tgt_window + 0xC);
+        if (!(now_cur & (1u << g_tgt_written))) {
+            g_tgt_direct = false;
+            std::fprintf(stderr, "[bm] D-pad: the game put the hand back (0x%X, wrote slot %d): steering by presses from now on\n", now_cur, g_tgt_written);
+        }
+        else std::fprintf(stderr, "[bm] D-pad: the hand stayed on slot %d (0x%X)\n", g_tgt_written, now_cur);
+        g_tgt_written = -1;
+    }
+    if (!active) { prev = dirs; return in; }
+    unsigned short pressed = dirs & (unsigned short)~prev;
+    if (pressed) next_repeat = now + 350;                              // held: repeats after 350 ms
+    else if (dirs && dirs == prev && now >= next_repeat) { pressed = dirs; next_repeat = now + 110; }
+    prev = dirs;
+    if (pressed) {
+        if (target) move_target(pressed, cur, can);
+        else move_in_list(pressed);
+        static int logged = 0;
+        if (logged < 40) {
+            logged++;
+            std::fprintf(stderr, "[bm] D-pad %04X: %s, hand 0x%X (can 0x%X), list cursor %d, goal %d\n", pressed, target ? "target" : "list",
+                         cur, can, rd<uint8_t>(k_list + 0x1C), g.goal == G_NONE ? -1 : g.a);
+        }
+    }
+    return in & (unsigned short)~(PAD_UP | PAD_DOWN | PAD_LEFT | PAD_RIGHT);
 }

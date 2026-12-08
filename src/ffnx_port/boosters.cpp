@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <chrono>
 #include <unistd.h>
 #include "common.h"
 #include "globals.h"
@@ -35,6 +36,7 @@ bool g_frameskip = true;   // sped up: draw only the frames 1x would (boosters.t
 int g_gil_mult = 1;        // gil won in battle times this (boosters.txt gil=N, Settings > Game boosters)
 bool g_autofire;           // in battles, holding confirm repeats it (boosters.txt autofire=on, Settings > Controller)
 double g_skip_acc;
+bool g_catchup = true;     // normal speed: skip frames to keep it (boosters.txt catchup=on|off; FF7Recomp #124)
 
 // More gil, EXP and AP from battles (GitHub #32; boosters.txt gil=N, exp=N, ap=N). At the end
 // of a won battle the game (0x4314C5-0x431663) adds up the defeated enemies' EXP, AP and gil
@@ -185,11 +187,13 @@ void ff8_read_defaults() {
         } else if (!std::strcmp(key, "speedsteps")) {
             const int g = std::atoi(val);
             if (g >= 0 && g <= 2) g_ff8_speed_steps = g;
+        } else if (!std::strcmp(key, "catchup")) {
+            g_catchup = std::strcmp(val, "off") != 0;   // Settings > Performance > Skip frames to keep normal speed
         }
     }
     std::fclose(f);
-    std::fprintf(stderr, "[boosters] FF8: EXP from battles x%d, magic from Draw x%d, Speed button %d\n",
-                 g_exp_mult, g_draw_mult, g_ff8_speed_steps);
+    std::fprintf(stderr, "[boosters] FF8: EXP from battles x%d, magic from Draw x%d, Speed button %d, catch-up %s\n",
+                 g_exp_mult, g_draw_mult, g_ff8_speed_steps, g_catchup ? "on" : "off");
     if (g_draw_mult != 1) {
         const uint8_t *site = reinterpret_cast<const uint8_t *>(static_cast<uintptr_t>(k_ff8_draw_call));
         int32_t rel; std::memcpy(&rel, site + 1, 4);
@@ -270,19 +274,144 @@ extern "C" void ff7_boosters_command(int cmd) {
     }
 }
 
+// Catch-up at normal speed (FF7Recomp #123/#124, 2.0.22-2.0.27). The game advances one step per
+// frame, so a device that cannot draw a heavy moment at the chosen rate plays it slowly (spells and
+// summons in slow motion while their sounds keep real time). FFNx's FF8 limiter (ff8_limit_fps)
+// paced each frame from when the last one ended, so lost time was never won back. While catch-up is
+// on, the limiter banks lost time (ffnx_catch_up_bank, tools/ffnx_edit_ff8.py): the next deadline is
+// one period after the last one, at most 3 periods owed, so an undrawn frame runs straight through
+// and the game catches up. Skipping follows what the limiter still owes (ffnx_catch_up_owed): while
+// it owes more than one period two frames in a row, the next frame is not drawn (at most 3 in a row).
+// A device that keeps up owes nothing and never skips. Skipping only wins when drawing is what is
+// slow: if over 2 s the undrawn frames themselves took 90% of a period or more (the game's own code
+// is slow), or the game still ran under half its speed, nothing is skipped for 30 s. Banking needs
+// the screen to show the limiter's rate (60 FPS on a 30 Hz screen is paced by vsync, so it would
+// always "owe"): otherwise catch-up stays off.
+static bool g_catch_up_active;   // catch-up on for the next frame (set per frame below)
+static bool g_catch_up_bank_ok;  // ... and the screen can show the limiter's rate
+static double g_owed;            // periods the limiter still owed after the last frame
+static double g_limiter_rate;    // the FF8 limiter's frames per second (ffnx_catch_up_bank), 0 = not seen yet
+
+static bool catch_up_skip() {
+    using clk = std::chrono::steady_clock;
+    static clk::time_point last;
+    static int over = 0, consec = 0, skipped = 0, window_frames = 0;
+    static clk::time_point window, eval_start, backoff_until;
+    static double eval_ideal = 0;   // game time the frames in the 2 s window should have taken
+    static int eval_skipped = 0, eval_undrawn_n = 0;
+    static double eval_undrawn_dt = 0;   // time the undrawn frames in the window took
+    static double window_ideal = 0;      // the same as eval_ideal, for the 10 s log line
+    const clk::time_point now = clk::now();
+    double hz = 60.0;
+    {
+        extern float ff7r_display_hz;   // src/android/ff8_android_main.cpp: the measured refresh, 0 = unknown
+        if (ff7r_display_hz > 20.0f) hz = ff7r_display_hz;
+    }
+    const double rate = g_limiter_rate > 1.0 ? g_limiter_rate : 30.0;
+    g_catch_up_bank_ok = g_limiter_rate > 1.0 && rate <= hz + 0.5;
+    const double period = 1.0 / rate;
+    if (last.time_since_epoch().count() == 0) { last = window = eval_start = now; return false; }
+    const double dt = std::chrono::duration<double>(now - last).count();
+    last = now;
+    if (dt > 0.25 || !g_catch_up_bank_ok) {   // a stall (loading), or no banking: start over
+        over = consec = 0;
+        g_owed = 0;
+        eval_start = now; eval_ideal = 0; eval_skipped = 0; eval_undrawn_n = 0; eval_undrawn_dt = 0;
+        return false;
+    }
+    eval_ideal += period;
+    if (consec > 0) { eval_undrawn_n++; eval_undrawn_dt += dt; }   // the frame that just ended was not drawn
+    const double eval_len = std::chrono::duration<double>(now - eval_start).count();
+    if (eval_len >= 2.0) {
+        const bool undrawn_slow = eval_undrawn_n >= 4 && eval_undrawn_dt / eval_undrawn_n >= 0.9 * period;
+        if (eval_skipped > 0 && (undrawn_slow || eval_ideal / eval_len < 0.5) && now >= backoff_until) {
+            backoff_until = now + std::chrono::seconds(30);
+            std::fprintf(stderr, "[boosters] keeping speed: skipping did not win (%.0f%% speed, undrawn frames %.1f ms, period %.1f ms), paused 30 s\n",
+                         100.0 * eval_ideal / eval_len, eval_undrawn_n ? 1000.0 * eval_undrawn_dt / eval_undrawn_n : 0.0, 1000.0 * period);
+        }
+        eval_start = now; eval_ideal = 0; eval_skipped = 0; eval_undrawn_n = 0; eval_undrawn_dt = 0;
+    }
+    const double owed = g_owed;
+    g_owed = 0;   // read once: a frame the limiter did not pace owes nothing
+    over = owed > 1.0 ? over + 1 : 0;
+    const bool skip = over >= 2 && consec < 3 && now >= backoff_until;
+    consec = skip ? consec + 1 : 0;
+    if (skip) eval_skipped++;
+    window_frames++;
+    window_ideal += period;
+    if (skip) skipped++;
+    const double window_len = std::chrono::duration<double>(now - window).count();
+    if (window_len >= 10.0) {
+        if (skipped) std::fprintf(stderr, "[boosters] keeping speed: %d of %d frames not drawn in the last 10 s, game at %.0f%% speed\n",
+                                  skipped, window_frames, 100.0 * window_ideal / window_len);
+        skipped = window_frames = 0;
+        window_ideal = 0;
+        window = now;
+    }
+    return skip;
+}
+
+// A frame that is not drawn also skips FFNx's CPU side of drawing (vertex copies, uniforms,
+// textures: renderer.cpp / gl.cpp via tools/ffnx_edit_ff8.py). FF7_UNDRAWN_FULL=1 in
+// files/env.txt turns that off again (A/B timing).
+extern "C" bool ffnx_undrawn_lite() {
+    static const bool lite = [] { const char *v = std::getenv("FF7_UNDRAWN_FULL"); return !(v && v[0] == '1'); }();
+    return lite;
+}
+
+// How long frames take without the limiter's wait: from the end of the wait (ffnx_catch_up_owed)
+// to the next show, drawn and undrawn apart. Logged every 10 s when frames were skipped, so a
+// report shows whether undrawn frames are cheap enough for skipping to win time back.
+static std::chrono::steady_clock::time_point g_wait_end;
+static bool g_this_skipped;   // the frame now being shown was not drawn
+static void frame_work_sample() {
+    using clk = std::chrono::steady_clock;
+    static double sum[2];
+    static int n[2];
+    static clk::time_point window;
+    const clk::time_point now = clk::now();
+    if (window.time_since_epoch().count() == 0) window = now;
+    if (g_wait_end.time_since_epoch().count() != 0) {
+        const double w = std::chrono::duration<double>(now - g_wait_end).count();
+        if (w >= 0 && w < 0.25) { sum[g_this_skipped] += w; n[g_this_skipped]++; }
+        g_wait_end = {};
+    }
+    if (std::chrono::duration<double>(now - window).count() >= 10.0) {
+        if (n[1]) std::fprintf(stderr, "[boosters] frame work (no waits): drawn %.1f ms x%d, not drawn %.1f ms x%d%s\n",
+                               n[0] ? 1000.0 * sum[0] / n[0] : 0.0, n[0], 1000.0 * sum[1] / n[1], n[1],
+                               ffnx_undrawn_lite() ? "" : " (FF7_UNDRAWN_FULL)");
+        sum[0] = sum[1] = 0; n[0] = n[1] = 0;
+        window = now;
+    }
+}
+
 // After each frame (FFNx Renderer::show, ffnx_edit_android.py): is the next one skipped? Sped
 // up, only the share 1 / speed of the frames is drawn and presented -- 2x shows every 2nd, 3x
 // every 3rd -- so the GPU draws as many frames as at 1x. Never during a movie.
 namespace ffnx_recomp { void step_code(); }   // patch_recomp.cpp
 
+static bool frame_skip_next(bool movie);
 extern "C" bool ffnx_frame_skip_next(bool movie) {
+    frame_work_sample();
+    g_this_skipped = frame_skip_next(movie);
+    return g_this_skipped;
+}
+
+static bool frame_skip_next(bool movie) {
     // Frame rate "Original": FFNx installs none of its frame-limiter hooks (ff7_limit_fps), so the
     // per-frame work hung there -- quickboot (the Start setting), the bottom screen's buttons and
     // boosters, achievements -- never ran. It runs here instead, once per presented frame. And
     // the speed hack cannot work there (it scales FFNx's clock, which Original does not use):
     // skipping frames for it only made the game look slower (GitHub issue #11).
-    // (FF8: common.cpp steps the per-frame work itself, every frame; the limiter key is ff8_fps_limiter)
-    if (ff8) { g_skip_acc = 0; return false; }
+    // FF8: common.cpp steps the per-frame work itself, every frame, and sped up nothing is
+    // skipped. Only catch-up at 1x, with FFNx's own limiter ("As shipped" installs none).
+    if (ff8) {
+        g_skip_acc = 0;
+        const double speed = gamehacks.getCurrentSpeedhack();
+        g_catch_up_active = g_catchup && !movie && ff8_fps_limiter >= FPS_LIMITER_DEFAULT && speed > 0.99 && speed <= 1.01;
+        if (!g_catch_up_active) { g_owed = 0; return false; }
+        return catch_up_skip();
+    }
     if (ff7_fps_limiter < FPS_LIMITER_DEFAULT) { ffnx_recomp::step_code(); g_skip_acc = 0; return false; }
     const double speed = gamehacks.getCurrentSpeedhack();
     if (!g_frameskip || movie || speed <= 1.01) { g_skip_acc = 0; return false; }
@@ -290,6 +419,17 @@ extern "C" bool ffnx_frame_skip_next(bool movie) {
     if (g_skip_acc >= 0.999) { g_skip_acc -= 1.0; return false; }
     return true;
 }
+
+// FFNx ff8_limit_fps (tools/ffnx_edit_ff8.py), before its wait: its rate this frame, and how many
+// frame periods of lost time it may keep owing, so the next frames run without waiting until the
+// game is back on time (deadline pacing). 0 = pace from now, as FFNx does (catch-up off, sped up,
+// movies). Capped, so a long slow stretch never turns into a burst of fast frames.
+extern "C" int ffnx_catch_up_bank(double rate) {
+    g_limiter_rate = rate;
+    return g_catch_up_active && g_catch_up_bank_ok ? 3 : 0;
+}
+// ... and, right after the wait, how many periods it still owes (0 when not banking).
+extern "C" void ffnx_catch_up_owed(double periods) { g_owed = periods; g_wait_end = std::chrono::steady_clock::now(); }
 
 extern "C" int ff7_booster_speed() { return (int)(gamehacks.getCurrentSpeedhack() + 0.5); }
 extern "C" int ff7_booster_no_encounters() { return gamehacks.companionBattlesWanted() ? 0 : 1; }

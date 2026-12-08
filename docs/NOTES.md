@@ -662,3 +662,36 @@ repository.
 - Tested on the Thor: launcher page, Play, screens, controller and touch buttons, B / Exit, its save
   written on leaving (the user's test save backed up and put back). Audio stream starts (not listened
   to remotely). Not tested: Boko sent from FF8's own menu and back; a 2013-only install via Steam download.
+
+## 2026-12-08 FF7Recomp parity (2.0.22-2.0.27) in 0.4.17
+- Launcher (FF7 #117-#120): Settings > Display > Launcher rotation (portrait: the menu as a row
+  across the top, scrolling sideways); Settings > Start > Quick Launch (only when the app is opened
+  from the home screen, once per app process); Mods > Home shortcut... per profile
+  (requestPinShortcut, "play_profile" extra: switch profile, then Play); Storage.probe (4 MB write,
+  read back, delete) before a storage move, and a "Write test" line in problem reports.
+- Catch-up frame skip at 1x (FF7 #123/#124): FFNx's ff8_limit_fps banks lost time while catch-up is
+  on (at most 3 periods; a stall of 8+ paces from now), reports its rate and what it still owes
+  (ffnx_catch_up_bank / _owed, tools/ffnx_edit_ff8.py); boosters.cpp skips the next draw after two
+  frames owing over a period, at most 3 in a row, and pauses 30 s when skipping does not win.
+  The music fade timer (time_volume_change_related) keeps the real frame time. Undrawn frames skip
+  Renderer::draw's work and gl.cpp's vertex copies. Off under "As shipped" (no FFNx limiter), when
+  sped up and in movies; never aims above the measured screen rate (GameActivity nativeDisplayHz).
+  Settings > Performance > "Skip frames to keep normal speed" (boosters.txt catchup=on|off).
+- Bottom-screen battle menu (FF7 2.0.22/2.0.24/2.0.25):
+  - D-pad (ff8_bm_filter_pad): in Magic / Item / GF lists and a one-target choice it moves in the
+    bottom screen's order (lists: only the entries shown, one or two to a row; targets: enemies, then
+    the party, Up / Down; Left / Right stay the game's). Lists are steered by presses without the OK;
+    targets are written into the target window's hand (+0xC); if the game puts it back, it falls
+    back to steering by presses (logged "[bm] D-pad: the game put the hand back").
+  - Commands keep their cells: the game's rows 2-4 always in the same places, an empty row a faint
+    outline; Attack takes the fourth cell when the Limit is ready.
+  - Targets: the side the hand started on when targeting opened ("tgt.side") gets the big rows.
+- Thor test (Remastered, Esthar world map, Jelleye battles): fixed cells (Rinoa with Limit: Combine on
+  top, Attack in the 4th cell; Zell: the 4th cell empty); Attack -> the enemy big, Hi-Potion / Potion ->
+  the party big; Item list Down / Right follow the bottom screen; target Down writes the hand and the
+  game uses it (Potion on Squall after Down from Zell: Squall 611 -> 811). First build counted empty
+  enemy slots (the window's mask has them): now only slots the panels list (enemy_here). Catch-up: 4 of
+  545 frames undrawn at a battle start, none otherwise. Quick Launch (MAIN intent -> GameActivity), the
+  profile shortcut intent (cold and warm with NEW_TASK|CLEAR_TOP; a missing profile says so), report
+  "Write test: OK". Not tested: the portrait launcher (needs the device turned), pinning a real shortcut,
+  an SD-card move.

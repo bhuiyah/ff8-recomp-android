@@ -199,6 +199,8 @@ extern "C" uint32_t hle_first_hwnd(void);
 
 extern "C" void ff7_platform_pad_autofire(int on) { g_autofire.store(on != 0); }
 
+extern "C" unsigned short ff8_bm_filter_pad(unsigned short buttons) __attribute__((weak));
+
 extern "C" int ff7_platform_pad_state(unsigned index, ff7_pad_state *out) {
     if (index != 0) return 0;          // the Thor's built-in controls (and any paired pad) are pad 0
     std::lock_guard<std::mutex> lk(g_pad_lock);
@@ -219,6 +221,8 @@ extern "C" int ff7_platform_pad_state(unsigned index, ff7_pad_state *out) {
     } else {
         g_fire_held = false;
     }
+    // the bottom screen's battle menu: the real D-pad follows its layout (src/ffnx_port/battle_menu_ff8.cpp)
+    if (ff8_bm_filter_pad) out->buttons = ff8_bm_filter_pad(out->buttons);
     // the launcher's presses mean menu / OK / cancel: on the buttons the game now has for them (#34)
     if (g_inject) {
         // FF7's button-mapping table (FF7_PAD_MAP is an FF7 address); FF8 takes the press as is
@@ -265,6 +269,15 @@ extern "C" int ff7_platform_pad_state(unsigned index, ff7_pad_state *out) {
 extern "C" JNIEXPORT void JNICALL
 Java_com_ff8recomp_GameActivity_nativeQuit(JNIEnv *, jclass) {
     g_quit.store(true);
+}
+
+// the screen's measured refresh rate (GameActivity, once a second); 0 until measured.
+// src/ffnx_port/boosters.cpp: catch-up frame skipping never aims above it.
+float ff7r_display_hz = 0.0f;
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_ff8recomp_GameActivity_nativeDisplayHz(JNIEnv *, jclass, jint hz) {
+    ff7r_display_hz = (float)hz;
 }
 
 extern "C" void ff7_platform_pad_inject(unsigned short buttons) {
@@ -443,6 +456,14 @@ Java_com_ff8recomp_CompanionView_nativeBattleMenu(JNIEnv *, jclass, jint kind, j
 extern "C" JNIEXPORT void JNICALL
 Java_com_ff8recomp_CompanionView_nativeBattleMenuShown(JNIEnv *, jclass) {
     if (ff7_companion_battle_menu_shown) ff7_companion_battle_menu_shown();
+}
+
+// the bottom screen's battle menu, as drawn: its list entries per row (the D-pad follows it)
+extern "C" void ff8_bm_layout(int per) __attribute__((weak));
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_ff8recomp_CompanionView_nativeBattleMenuLayout(JNIEnv *, jclass, jint per) {
+    if (ff8_bm_layout) ff8_bm_layout(per);
 }
 
 // between turns: only the party's HP / ATB list is left off the top screen (the BattleHud has it)

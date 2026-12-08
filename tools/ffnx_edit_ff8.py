@@ -616,3 +616,82 @@ FF8_EDITS += [
      '\t\t\tscript_frame = last_frame;\n\t\t}\n'
      '\t\tret = ff8_externals.sub_5304B0();\n\t}\n'),
 ]
+
+# FF7Recomp parity (2.0.22-2.0.27, its #123/#124): catch-up frame skipping at normal speed. FFNx's FF8 limiter paced
+# each frame from when the last one ended, so time lost on a slow frame was never won back. While catch-up is on
+# (src/ffnx_port/boosters.cpp), the next deadline is one period after the last one (at most 3 owed; after a stall of
+# 8+ periods it paces from now), and the skipping follows what it still owes. The music fade timer keeps the real
+# time between frames. Frames that are not drawn also skip FFNx's CPU side of drawing. Applied by hand.
+FF8_EDITS += [
+    ('ff8_opengl.cpp',
+     'int ff8_limit_fps()\n{\n\tstatic time_t last_gametime;\n',
+     '#ifdef FFNX_ANDROID\n'
+     'extern "C" int ffnx_catch_up_bank(double rate);      // FF8Recomp: src/ffnx_port/boosters.cpp (catch-up)\n'
+     'extern "C" void ffnx_catch_up_owed(double periods);\n'
+     '#endif\n\n'
+     'int ff8_limit_fps()\n{\n\tstatic time_t last_gametime;\n'
+     '\tstatic time_t last_shown;   // FF8Recomp: when the last frame really ended (last_gametime may be banked back)\n'),
+    ('ff8_opengl.cpp',
+     '\t*ff8_externals.time_volume_change_related_1A78BE0 = (1000.0 / game_object->countspersecond) * qpc_diff_time(&gametime, &last_gametime, nullptr);\n',
+     '\t*ff8_externals.time_volume_change_related_1A78BE0 = (1000.0 / game_object->countspersecond) * qpc_diff_time(&gametime, &last_shown, nullptr);\n'),
+    ('ff8_opengl.cpp',
+     '\tdo qpc_get_time(&gametime);\n'
+     '\twhile (gametime > last_gametime && qpc_diff_time(&gametime, &last_gametime, nullptr) < frame_time);\n'
+     '\n\tlast_gametime = gametime;\n',
+     '#ifdef FFNX_ANDROID\n'
+     '\tconst int bank = ffnx_catch_up_bank(framerate);   // FF8Recomp: periods of lost time it may keep owing\n'
+     '#endif\n'
+     '\tdo qpc_get_time(&gametime);\n'
+     '\twhile (gametime > last_gametime && qpc_diff_time(&gametime, &last_gametime, nullptr) < frame_time);\n'
+     '\n'
+     '#ifdef FFNX_ANDROID\n'
+     '\t// FF8Recomp: catch-up. While it is on, the next deadline is one period after this one, so frames run\n'
+     '\t// without waiting until the game is back on time; at most `bank` periods stay owed, and after a stall\n'
+     '\t// (8+ periods late: loading) it paces from now again.\n'
+     '\t{\n'
+     '\t\tconst double late = gametime > last_gametime ? (double)qpc_diff_time(&gametime, &last_gametime, nullptr) - frame_time : 0.0;\n'
+     '\t\tconst double owed = (bank > 0 && late > 0.0 && late < 8.0 * frame_time) ? std::min(late, bank * frame_time) : 0.0;\n'
+     '\t\tlast_gametime = gametime - (time_t)owed;\n'
+     '\t\tffnx_catch_up_owed(owed / frame_time);   // the skipping follows it\n'
+     '\t}\n'
+     '#else\n'
+     '\tlast_gametime = gametime;\n'
+     '#endif\n'
+     '\tlast_shown = gametime;\n'),
+    ('renderer.cpp',
+     'static bool ffnx_skip_frame;                          // this frame is not drawn\n#endif\n',
+     'static bool ffnx_skip_frame;                          // this frame is not drawn\n'
+     'extern "C" bool ffnx_undrawn_lite();                // boosters.cpp: FF7_UNDRAWN_FULL=1 turns the early outs off\n'
+     '// FF8Recomp (catch-up): a frame that is not drawn skips the CPU side of drawing too (gl.cpp)\n'
+     'extern "C" bool ffnx_frame_is_skipped() { return ffnx_skip_frame && ffnx_undrawn_lite(); }\n'
+     '#endif\n'),
+    ('renderer.cpp',
+     '    const bool companionDraw = ffnx_companion_take_draw(&drawViewId);\n'
+     '    if (companionDraw) {}\n',
+     '    const bool companionDraw = ffnx_companion_take_draw(&drawViewId);\n'
+     '    if (ffnx_frame_is_skipped()) {     // FF8Recomp (catch-up): not drawn: no uniforms, textures or state either\n'
+     '        bgfx::discard(keepBindings ? BGFX_DISCARD_STATE : BGFX_DISCARD_ALL);\n'
+     '        internalState.bHasDrawBeenDone = true;\n'
+     '        internalState.bTexturesBound = false;\n'
+     '        return;\n'
+     '    }\n'
+     '    if (companionDraw) {}\n'),
+    ('gl/gl.cpp',
+     '\t//// upload vertex data\n'
+     '\tnewRenderer.bindVertexBuffer(vertices, normals, vertexcount);\n'
+     '\tnewRenderer.bindIndexBuffer(indices, count);\n',
+     '\t//// upload vertex data\n'
+     '#ifdef FFNX_ANDROID\n'
+     '\tif (!ffnx_frame_is_skipped())   // FF8Recomp (catch-up): nothing is submitted on a frame not drawn\n'
+     '\t{\n'
+     '#endif\n'
+     '\tnewRenderer.bindVertexBuffer(vertices, normals, vertexcount);\n'
+     '\tnewRenderer.bindIndexBuffer(indices, count);\n'
+     '#ifdef FFNX_ANDROID\n'
+     '\t}\n'
+     '#endif\n'),
+    ('gl/gl.cpp',
+     'void ffnx_companion_route_2d(const struct nvertex *v, uint32_t n);   // FF7Recomp: src/ffnx_port/companion_render.cpp\n',
+     'void ffnx_companion_route_2d(const struct nvertex *v, uint32_t n);   // FF7Recomp: src/ffnx_port/companion_render.cpp\n'
+     'extern "C" bool ffnx_frame_is_skipped();             // FF8Recomp (catch-up): renderer.cpp\n'),
+]

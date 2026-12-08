@@ -76,6 +76,8 @@ and I would rather you know before you install it.
   and Triple Triad cards, enemy HP in battles, and buttons for 2x speed, random battles off,
   save states and the menu. In battle the HP goes on the top screen, over the battle, and the
   lower screen is a touch battle menu (commands, lists and targets; More shows the panels).
+  Each command keeps its place from character to character, the side an action is for gets the
+  big target buttons, and the D-pad moves through the lists and targets in the lower screen's order.
 - One screen: the same panels below or beside the game, or over part of it with a small button
   over the game or a controller button (Start, L3 or R3).
 - EXP from battles: none (for low-level play), normal, 2x, 5x or 10x (Settings > Battles).
@@ -83,7 +85,9 @@ and I would rather you know before you install it.
   run by FF8Recomp's x86 interpreter, with touch or controller buttons and its sound, sharing
   Boko's save with FF8 as on PC (launcher > Chocobo World).
 - A launcher: import or download your game files, build the game for your device, settings,
-  save states, problem reports.
+  save states, problem reports. Quick Launch (opening the app starts the game), a home-screen
+  shortcut per mod profile, and a portrait layout for devices held upright.
+- Frame skipping to keep normal speed when a device can't draw every frame (Settings > Performance).
 
 ## Playing
 

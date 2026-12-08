@@ -1302,6 +1302,7 @@ public class CompanionView extends View {
 
     private static native void nativeBattleMenu(int kind, int a, int b);
     private static native void nativeBattleMenuShown();
+    private static native void nativeBattleMenuLayout(int per);   // the D-pad follows the lists' layout (battle_menu_ff8.cpp)
     private static native void nativeBattleStatusHidden();
     private static final int BM_CMD = 1, BM_LIMIT = 2, BM_LIST = 4, BM_TARGET = 5, BM_BACK = 6, BM_DRAW = 7, BM_STOCK = 8,
             BM_ENEMY = 100, BM_ENEMY_BACK = 101, BM_GUIDE = 102, BM_MORE = 103;
@@ -1582,6 +1583,7 @@ public class CompanionView extends View {
 
         if (!view.equals("magic") && !view.equals("item") && !view.equals("gf") && !view.equals("draw")) bmListView = "";
         if (bmEnemy >= 0) { drawEnemyDetail(c, body, u, enemyAt(bmEnemy + 3)); bmCovers = !"list".equals(view); return; }
+        try { nativeBattleMenuLayout(narrow() ? 1 : 2); } catch (UnsatisfiedLinkError ignored) {}   // as drawBmList lays it out
         switch (view) {
         case "cmd": drawCommands(c, body, u, bm, who >= 0 && (ready & (1 << who)) != 0); bmCovers = true; break;
         case "magic": case "item": case "gf": case "draw": drawBmList(c, body, u, bm, view); bmCovers = true; break;
@@ -1602,27 +1604,32 @@ public class CompanionView extends View {
         return body.top + h + 10 * u;
     }
 
+    /** A command place this character doesn't have: a faint outline, so the others stay put. */
+    private void emptySlot(Canvas c, RectF b, float u) {
+        stroke.setColor(0x30FFFFFF);
+        stroke.setStrokeWidth(2 * u);
+        float rad = Math.min(b.height(), b.width()) * 0.22f;
+        c.drawRoundRect(b, rad, rad, stroke);
+    }
+
     private void drawCommands(Canvas c, RectF body, float u, JSONObject bm, boolean limitReady) {
         JSONArray cmds = bm.optJSONArray("cmds");
         int cc = bm.optInt("cc");
         if (cmds == null || cmds.length() == 0) return;
         float gap = 12 * u;
         JSONObject first = cmds.optJSONObject(0);
-        List<Integer> rest = new ArrayList<>();     // with the Limit up top, Attack joins the others
-        int defend = -1;                            // the Defend ability, if junctioned: last, in red
-        for (int i = limitReady ? 0 : 1; i < cmds.length(); i++) {
-            JSONObject o = cmds.optJSONObject(i);
-            if (o == null || o.optInt("id") == 0 || o.optString("n").isEmpty()) continue;
-            if (defend < 0 && o.optString("n").equals("Defend")) defend = i; else rest.add(i);
-        }
-        if (defend >= 0) rest.add(defend);
+        // Every button keeps its place from character to character (FF7Recomp 2.0.24): the game's
+        // rows 2-4 have fixed cells (row 2 | row 3, row 4 | Attack when the Limit takes the top),
+        // and a row a character has nothing in is a faint empty outline, so nothing moves when the
+        // turn passes to someone with fewer commands.
+        int[] cellCmd = { 1, 2, 3, limitReady ? 0 : -1 };   // the game's command row in each cell
         JSONObject o0 = cmds.optJSONObject(cc);
         // what targeting will say it is for (the Limit tapped a moment ago keeps its name)
         if (o0 != null && android.os.SystemClock.uptimeMillis() - bmLimitPicked > 3000) { bmPicked = o0.optString("n"); bmPickedElem = 0; }
         // Sizes from the room there is (FF7Recomp 2.0.21): the rows share it with the first command
         // (1.35 times a row), each within limits, and the block sits centred above Back / More.
         float smallH = 76 * u;
-        int per = 2, rows = (rest.size() + per - 1) / per;
+        int per = 2, rows = 2;
         float room = body.height() - smallH - gap * (rows + 2);
         float unit = room / (rows + 1.35f);
         float rowH = Math.max(70 * u, Math.min(170 * u, unit));
@@ -1642,13 +1649,17 @@ public class CompanionView extends View {
             bmHits.add(new Hit(big, BM_CMD, 0, 0));
         }
         y += bigH + gap;
-        // the other commands two to a row (Defend last)
+        // the other rows two to a row, each in its own cell
         float w = (body.width() - gap * (per - 1)) / per;
-        for (int k = 0; k < rest.size(); k++) {
-            int i = rest.get(k);
-            JSONObject o = cmds.optJSONObject(i);
+        for (int k = 0; k < cellCmd.length; k++) {
+            int i = cellCmd[k];
             float x = body.left + (k % per) * (w + gap), ty = y + (k / per) * (rowH + gap);
             RectF b = new RectF(x, ty, x + w, ty + rowH);
+            JSONObject o = i >= 0 && i < cmds.length() ? cmds.optJSONObject(i) : null;
+            if (o == null || o.optInt("id") == 0 || o.optString("n").isEmpty()) {
+                if (k < 3) emptySlot(c, b, u);          // a command place this character doesn't have
+                continue;
+            }
             bmButton(c, b, cmdColor(o.optString("n")), false, o.optString("n"), 38 * u, u, cc == i);
             bmHits.add(new Hit(b, BM_CMD, i, 0));
         }
@@ -1765,11 +1776,27 @@ public class CompanionView extends View {
         for (int a = 0; a < 3; a++) if (partyAt(a) != null) rows.add(a);
         if (rows.isEmpty()) return;
         java.util.Map<Integer, String> labels = BattleHud.enemyLabels(state.optJSONArray("enemies"));
-        float gap = 8 * u, rowH = Math.min(84 * u, (body.bottom - top - gap * (rows.size() - 1)) / rows.size());
+        // The side the action is meant for gets the big buttons (FF7Recomp 2.0.25): the side the
+        // game's hand started on (battle_menu_ff8.cpp "side": the enemies for Attack and attack
+        // magic, the party for Cure or a Potion); the other side stays smaller but still there to pick.
+        boolean forEnemies = t == null || t.optInt("side", 1) != 0;
+        int nBig = 0, nSmall = 0;
+        for (int a : rows) if ((a >= 3) == forEnemies) nBig++; else nSmall++;
+        float gap = 8 * u;
+        float avail = body.bottom - top - gap * (rows.size() - 1);
+        float smallH = 0, bigH;
+        if (nBig == 0 || nSmall == 0) bigH = Math.min(nSmall == 0 ? 130 * u : 84 * u, avail / rows.size());
+        else {
+            smallH = Math.min(60 * u, avail / rows.size());
+            bigH = Math.max(smallH, Math.min(150 * u, (avail - nSmall * smallH) / nBig));
+        }
         float y = top;
         for (int a : rows) {
-            RectF b = new RectF(body.left, y, body.right, y + rowH);
             boolean enemy = a >= 3;
+            boolean bigRow = enemy == forEnemies || nBig == 0;
+            float rowH = bigRow || nSmall == 0 || nBig == 0 ? bigH : smallH;
+            float nameSz = Math.max(26 * u, Math.min(42 * u, rowH * 0.36f));
+            RectF b = new RectF(body.left, y, body.right, y + rowH);
             fill.setShader(null);
             fill.setColor(enemy ? 0xFF5A1F2A : 0xFF1F5A45);
             c.drawRoundRect(b, 12 * u, 12 * u, fill);
@@ -1801,7 +1828,7 @@ public class CompanionView extends View {
                 int bg = eff.equals("Weak") ? 0xFFFFD24A : eff.equals("Absorbs") ? 0xFF5AD17A : 0xFF9AA0A8;
                 rx = chip(c, eff, rx, b.centerY(), u, bg, 0xFF1A1A1A);
             }
-            fitLabel(c, nm, x, b.centerY() + 11 * u, 32 * u, rx - x - 10 * u, WHITE, Paint.Align.LEFT);
+            fitLabel(c, nm, x, b.centerY() + nameSz * 0.34f, nameSz, rx - x - 10 * u, WHITE, Paint.Align.LEFT);
             if ((cur & (1 << a)) != 0) bmCursor(c, b, u);
             bmHits.add(new Hit(b, BM_TARGET, a, 0));
             y += rowH + gap;

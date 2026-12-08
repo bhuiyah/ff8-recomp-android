@@ -796,6 +796,7 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback {
     private void displayMeasured(int rate) {
         Display d = Compat.display(this);
         int modeHz = d == null ? 0 : Math.round(d.getMode().getRefreshRate());
+        try { nativeDisplayHz(rate); } catch (UnsatisfiedLinkError ignored) {}   // catch-up never aims above it
         if (Math.abs(rate - displayHzSeen) > 5) {
             displayHzSeen = rate;
             android.os.PowerManager pm = (android.os.PowerManager) getSystemService(Context.POWER_SERVICE);
@@ -838,6 +839,7 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback {
     // ---- leaving the game: Select+Start held, then Leave. The game closes as it does on
     // Windows (WM_CLOSE, ff8_android_main.cpp), its process ends and the launcher is back.
     private static native void nativeQuit();
+    private static native void nativeDisplayHz(int hz);   // the screen's measured refresh (src/ffnx_port/boosters.cpp)
     private final android.os.Handler ui = new android.os.Handler(android.os.Looper.getMainLooper());
     private final Runnable askQuit = this::askQuit;
     private boolean quitHeld;
