@@ -97,6 +97,15 @@ and I would rather you know before you install it.
   [librashader](https://github.com/SnowflakePowered/librashader). The launcher downloads RetroArch's
   shader pack, lists its presets with a search, and has a slider for each preset parameter; your own
   presets go in `Android/data/com.ff8recomp/files/shaders`.
+- Sharpen (Settings > Display): contrast-adaptive sharpening, off to 100%, Vulkan and OpenGL ES.
+- RetroAchievements (Achievements): sign in with your RetroAchievements account to earn their
+  FINAL FANTASY VIII (PlayStation) set, in Casual mode (RetroAchievements allows recompiled ports in
+  Casual only). The set reads PlayStation memory; this port fills in the save data, the current
+  field, the battle and the game mode at their PlayStation addresses, so 81 of the 155 can unlock
+  here; the rest are marked "not in this port yet". Unlocks are sent when the game closes.
+- Game files copied from a PC over USB into `Android/data/com.ff8recomp/files/game` are found by
+  themselves (Android's folder picker can't open Android/data): Game files offers "Use the copied
+  game files".
 
 ## Playing
 
@@ -182,7 +191,7 @@ the launcher collects the logs (`ff8.log`, `build.log`, `game/FFNx.log` under
   release in English. Japanese is not supported yet.
 - The Remastered runs through FFNx's Remastered mode, so the Remastered's own additions to the
   game (its booster menu, its new options) are not there.
-- Not yet for FF8: Steam achievements and cloud saves, importing PlayStation saves.
+- Not yet for FF8: Steam cloud saves, importing PlayStation saves.
 - The music player covers what FF8's segments use (sequence, tempo and band tracks, DLS level 1
   instruments); DirectMusic's reverb and chorus are not reproduced.
 - Movies decode on the CPU.

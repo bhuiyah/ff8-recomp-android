@@ -467,6 +467,14 @@ extern "C" void ff7_ss_config(char *out, unsigned n) {
     const char *ar = aspect_ratio == 0 ? "4:3" : aspect_ratio == 2 ? "16:9" : aspect_ratio == 3 ? "16:10" : "other aspect";
     std::snprintf(out, n, "%s (x%d battles), %s%s", ff7_fps_limiter >= 0 && ff7_fps_limiter <= 4 ? fps[ff7_fps_limiter] : "?",
                   battle_frame_multiplier, ar, (widescreen_enabled || enable_uncrop) ? " widescreen" : "");
+    // FF7Recomp 2.0.37 (#133 there): a state saved in one language crashed when loaded in another
+    // (other host functions, other memory). FF8 refuses it instead; English adds nothing, so the
+    // states made before this still load.
+    static const char *const langs[] = { "English", "English", "French", "German", "Spanish", "Italian" };
+    if (game_language >= 2 && game_language <= 5) {
+        const size_t l = std::strlen(out);
+        if (l < n) std::snprintf(out + l, n - l, ", %s", langs[game_language]);
+    }
 }
 
 extern "C" void ff7_ss_notify(const char *msg) {

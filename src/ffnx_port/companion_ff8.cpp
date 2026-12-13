@@ -19,6 +19,7 @@
 #include "cfg.h"
 #include <vector>
 #include <cctype>
+extern "C" unsigned ff7_achievements_last(char *title, unsigned size, unsigned *points);   // achievements.cpp
 
 extern "C" void ff7_ss_location(char *out, unsigned n, uint32_t *play_seconds);   // savestate_ffnx.cpp
 char *ff8_get_card_name(int32_t card_id);
@@ -295,6 +296,14 @@ std::string ff8_companion_snapshot() {
              (unsigned)*(const uint32_t *)&sm->header.curr_disk + 1,
              (unsigned)sm->field.game_moment);   // field var 256, the story's progress: missable warnings (Missables.java)
     j += b;
+    {   // the latest unlock (RetroAchievements or Steam): the in-game notice (BoosterIcons.java)
+        char at[96];
+        unsigned pts = 0;
+        const unsigned seq = ff7_achievements_last(at, sizeof at, &pts);
+        for (char *p = at; *p; p++) if (*p == '"' || *p == '\\' || (unsigned char)*p < 0x20) *p = ' ';
+        snprintf(b, sizeof b, "\"achseq\":%u,\"ach\":\"%s\",\"achpts\":%u,", seq, at, pts);
+        j += b;
+    }
 
     // the party: up to 3 members (0xFF ends the list)
     j += "\"party\":[";

@@ -389,11 +389,13 @@ std::string build_snapshot() {
 // Commands: 1 speed 1x/2x/3x, 2 save state (current slot), 3 load it, 4 random battles on/off,
 // 5 battle enhancement on/off (boosters.cpp), 6 FF8's frame rate Original speed <-> Fast battles (#25).
 std::string ff8_companion_snapshot();                           // companion_ff8.cpp
+extern "C" void ff8_achievements_frame();                       // achievements.cpp
 
 extern "C" void ff7_companion_frame() {
     if (ff8) {
         ff8_boosters_frame();   // EXP from battles (#20)
         ff8_bm_tick();          // the touch battle menu steering the game's cursor
+        ff8_achievements_frame();   // RetroAchievements (achievements.cpp)
         // FF8: its own snapshot; the buttons that apply (2x speed, random battles off, save and load state)
         switch (g_command.exchange(0)) {
         case 1: ff8_boosters_speed_button(); break;   // 2x on/off, or 1.5x / 2x / 3x (#18, boosters.cpp)

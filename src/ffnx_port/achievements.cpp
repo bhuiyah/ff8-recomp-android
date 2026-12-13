@@ -29,17 +29,31 @@
 #include "globals.h"
 #include "log.h"
 #include "ff7.h"
+#include "ff8.h"
+#include "ff8/save_data.h"
 #include "rc_runtime.h"
+
+// FF8Recomp: RetroAchievements' own FINAL FANTASY VIII (PlayStation) set, Casual (FF7Recomp
+// 2.0.33-2.0.39). RetroAchievementsLink.java writes achievements/ra-set.txt with the achievements
+// whose every read is in the PS1 RAM mirrored below (Mirrors.java, the same list); FF8 runs no
+// local set (the starter set below is FF7's). The PS1 addresses, from the set's own conditions:
+//   0x077378  the savemap, 0x13A0 bytes: the PC's savemap_ff8 as is (the PC's save format is the
+//             PS1's: character exp at +0x494 = 0x07780C, play time +0xCD0 = 0x078048, gil +0xB0C)
+//   0x05F14E  the current field, u16: the maplist index, the same on both (130 bdifrit1, Ifrit's room)
+//   0x082C08  the battle encounter, u16 (scene.out numbering, the same on both: 811 Diablos)
+//   0x0704A8  the game's mode, u8: 0 field, 3 battle, 8 Triple Triad (others unknown: 0xFF)
+//   0x000000  four zero bytes, which the set compares against as a constant
 
 namespace {
 
 constexpr uint32_t k_ps1_ram = 0x200000 + 0x400;   // main RAM, then the scratchpad (rcheevos' PS1 map)
 constexpr uint32_t k_ps1_savemap = 0x9C6E4;
 constexpr uint32_t k_savemap_size = 0x10F4;
+constexpr uint32_t k8_savemap = 0x077378, k8_field = 0x05F14E, k8_encounter = 0x082C08, k8_mode = 0x0704A8;
 
 uint8_t g_ram[k_ps1_ram];
 rc_runtime_t g_rt;
-bool g_inited, g_loaded, g_in_game;
+bool g_inited, g_loaded, g_in_game, g_ra;
 std::string g_dir;
 
 struct Ach { uint32_t id; std::string memaddr, title, description; unsigned points; };
@@ -146,11 +160,19 @@ void parse_set(const std::string &text) {
 
 void load_set() {
     // the built-in set, written out for the launcher (and as an example of the format)
-    const std::string text = k_starter;
-    if (FILE *f = fopen((g_dir + "/ff7-local.txt").c_str(), "wb")) { std::fwrite(text.data(), 1, text.size(), f); std::fclose(f); }
-    parse_set(text);
-    parse_set(read_file(g_dir + "/ff7-custom.txt"));
-    for (const std::string &l : { read_file(g_dir + "/unlocks.txt") })
+    const std::string text = ff8 ? std::string() : std::string(k_starter);   // FF8: no local set (the starter is FF7's)
+    if (!ff8) if (FILE *f = fopen((g_dir + "/ff7-local.txt").c_str(), "wb")) { std::fwrite(text.data(), 1, text.size(), f); std::fclose(f); }
+    // Signed in to RetroAchievements: the launcher wrote RA's own set, only the achievements whose
+    // every read is mirrored (RetroAchievementsLink.java)
+    const std::string ra = read_file(g_dir + "/ra-set.txt");
+    g_ra = !ra.empty();
+    if (g_ra) {
+        parse_set(ra);
+    } else {
+        parse_set(text);
+        if (!ff8) parse_set(read_file(g_dir + "/ff7-custom.txt"));
+    }
+    for (const std::string &l : { read_file(g_dir + (g_ra ? "/ra-unlocks.txt" : "/unlocks.txt")) })
         for (const char *p = l.c_str(); *p;) {
             g_unlocked.insert((uint32_t)std::strtoul(p, nullptr, 10));
             const char *eol = std::strchr(p, '\n');
@@ -163,8 +185,8 @@ void load_set() {
         if (r == RC_OK) active++;
         else std::fprintf(stderr, "[achievements] %u \"%s\": condition not understood (%d)\n", a.id, a.title.c_str(), r);
     }
-    std::fprintf(stderr, "[achievements] %zu in the set, %zu unlocked, %d active (local, offline)\n",
-                 g_set.size(), g_unlocked.size(), active);
+    std::fprintf(stderr, "[achievements] %zu in the set, %zu unlocked, %d active (%s)\n",
+                 g_set.size(), g_unlocked.size(), active, g_ra ? "RetroAchievements, Casual" : "local, offline");
 }
 
 const Ach *find(uint32_t id) {
@@ -177,8 +199,13 @@ void unlock(uint32_t id) {
     rc_runtime_deactivate_achievement(&g_rt, id);
     const Ach *a = find(id);
     const char *title = a ? a->title.c_str() : "?";
-    if (FILE *f = fopen((g_dir + "/unlocks.txt").c_str(), "ab")) {
+    if (FILE *f = fopen((g_dir + (g_ra ? "/ra-unlocks.txt" : "/unlocks.txt")).c_str(), "ab")) {
         std::fprintf(f, "%u\t%lld\t%s\n", id, (long long)std::time(nullptr), title);
+        std::fclose(f);
+    }
+    // for RetroAchievements: the launcher sends these (RetroAchievementsLink.sync, Casual)
+    if (g_ra) if (FILE *f = fopen((g_dir + "/ra-pending.txt").c_str(), "ab")) {
+        std::fprintf(f, "%u\t%lld\n", id, (long long)std::time(nullptr));
         std::fclose(f);
     }
     std::fprintf(stderr, "[achievements] unlocked %u \"%s\"\n", id, title);
@@ -187,6 +214,8 @@ void unlock(uint32_t id) {
     g_last_points = a ? a->points : 0;
     g_seq++;
 }
+
+void RC_CCONV ignore_event(const rc_runtime_event_t *) {}   // FF8: the settling frames (nothing may unlock)
 
 void RC_CCONV on_event(const rc_runtime_event_t *e) {
     if (e->type == RC_RUNTIME_EVENT_ACHIEVEMENT_TRIGGERED) unlock(e->id);
@@ -257,6 +286,68 @@ extern "C" void ff7_achievements_frame() {
         // from the load itself
         g_in_game = true;
         rc_runtime_reset(&g_rt);
+    }
+    rc_runtime_do_frame(&g_rt, on_event, peek, nullptr, nullptr);
+}
+
+// FF8Recomp: once per game frame (companion.cpp's FF8 branch). Only RetroAchievements' set runs.
+extern "C" void ff8_achievements_frame() {
+    if (!g_inited) {
+        g_inited = true;
+        char cwd[512];
+        if (!getcwd(cwd, sizeof cwd)) return;
+        g_dir = std::string(cwd) + "/../achievements";
+        mkdir(g_dir.c_str(), 0775);
+        rc_runtime_init(&g_rt);
+        load_set();
+        g_loaded = true;
+    }
+    if (!g_loaded || !g_ra || !ff8_externals.savemap) return;
+    struct game_mode *m = getmode_cached();
+    if (!m) return;
+    const int mode = (int)m->driver_mode;
+    // The menus (the title's Continue screen too) and the swirl pause it: nothing is read or
+    // reset there, so a count running over several battles goes on after the menu.
+    if (mode == MODE_MENU || mode == MODE_SWIRL) return;
+    const bool in_game = mode == MODE_FIELD || mode == MODE_WORLDMAP || mode == MODE_BATTLE || mode == MODE_CARDGAME;
+    if (!in_game) { g_in_game = false; return; }
+    static_assert(sizeof(savemap_ff8) == 0x13A0, "the PS1 savemap mirror is 0x13A0 bytes (Mirrors.java)");
+    std::memcpy(g_ram + k8_savemap, (const void *)ff8_externals.savemap, sizeof(savemap_ff8));
+    const uint16_t field = common_externals.current_field_id ? *common_externals.current_field_id : 0;
+    std::memcpy(g_ram + k8_field, &field, 2);
+    // the encounter: FFNx's global one (every battle) when it is there, else the field script's
+    const uint16_t enc_g = ff8_externals.global_battle_encounter_id_1CFF6E0 ? *ff8_externals.global_battle_encounter_id_1CFF6E0 : 0;
+    const uint16_t enc_s = ff8_externals.battle_encounter_id ? *ff8_externals.battle_encounter_id : 0;
+    const uint16_t enc = enc_g ? enc_g : enc_s;
+    std::memcpy(g_ram + k8_encounter, &enc, 2);
+    g_ram[k8_mode] = mode == MODE_FIELD ? 0 : mode == MODE_BATTLE ? 3 : mode == MODE_CARDGAME ? 8 : 0xFF;
+    g_ram[k8_mode + 1] = 0;
+    static uint16_t last_field = 0xFFFF, last_enc = 0xFFFF;
+    static uint8_t last_mode = 0xFE;
+    if (field != last_field || enc != last_enc || g_ram[k8_mode] != last_mode) {
+        last_field = field; last_enc = enc; last_mode = g_ram[k8_mode];
+        std::fprintf(stderr, "[achievements] field %u, encounter %u (global %u, script %u), mode %u\n", field, enc, enc_g, enc_s, last_mode);
+    }
+    // A save loaded (from the title screen, which FF8 runs as a field with an empty savemap, or
+    // after a game over): the play time jumps. Every achievement must then be false for a frame
+    // before it may unlock, as rcheevos does after a reset; else one that is simply true in the
+    // loaded save ("story at 750 on this field") unlocked the moment it loaded.
+    // The field id comes a few frames after the savemap, so it settles for 30 frames (reset each
+    // one) before anything is evaluated.
+    static uint32_t last_time = 0;
+    static int settle = 0;
+    const uint32_t t = ff8_externals.savemap->game_time;
+    const bool jumped = t < last_time || t > last_time + 5;
+    last_time = t;
+    if (!g_in_game || jumped) { g_in_game = true; settle = 30; }
+    if (settle > 0) {
+        // held back (a reset puts each one waiting until it has been false once) while still read,
+        // so a "d" (the frame before) is this game's value, not the title screen's
+        settle--;
+        rc_runtime_reset(&g_rt);
+        rc_runtime_do_frame(&g_rt, ignore_event, peek, nullptr, nullptr);
+        rc_runtime_reset(&g_rt);
+        return;
     }
     rc_runtime_do_frame(&g_rt, on_event, peek, nullptr, nullptr);
 }

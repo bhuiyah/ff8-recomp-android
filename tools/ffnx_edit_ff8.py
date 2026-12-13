@@ -737,3 +737,94 @@ FF8_EDITS += [
      '#endif\n'
      '};\n'),
 ]
+
+# ---- FF7Recomp 2.0.37/2.0.38 parity (Sharpen; post shaders kept over a shader mod's). Applied by hand.
+SHARPEN_FUNCS = """// FF7Recomp (#132): contrast-adaptive sharpening
+vec3 ff7rSharpen(vec2 uv, vec3 c, float amount)
+{
+	vec2 px = vec2(1.0, 1.0) / vec2(textureSize(tex_0, 0));
+	vec3 n = texture2D(tex_0, uv - vec2(0.0, px.y)).rgb;
+	vec3 s = texture2D(tex_0, uv + vec2(0.0, px.y)).rgb;
+	vec3 w = texture2D(tex_0, uv - vec2(px.x, 0.0)).rgb;
+	vec3 e = texture2D(tex_0, uv + vec2(px.x, 0.0)).rgb;
+	vec3 lo = min(c, min(min(n, s), min(w, e)));
+	vec3 hi = max(c, max(max(n, s), max(w, e)));
+	vec3 room = sqrt(clamp(min(lo, vec3_splat(1.0) - hi) / max(hi, vec3_splat(0.001)), 0.0, 1.0));
+	vec3 k = room * (-amount / mix(8.0, 5.0, amount));
+	return clamp((c + (n + s + w + e) * k) / (vec3_splat(1.0) + 4.0 * k), 0.0, 1.0);
+}
+
+"""
+SHARPEN_READ = (
+    '\tvec4 color = texture2D(tex_0, v_texcoord0.xy);\n'
+    '\t// FF7Recomp (#132): Settings > Display > Sharpen\n'
+    '\tfloat ff7rSharp = floor(FSHDRFlags.w / 4.0) / 10.0;\n'
+    '\tif (ff7rSharp > 0.0) color.rgb = ff7rSharpen(v_texcoord0.xy, color.rgb, ff7rSharp);\n'
+)
+FF8_EDITS += [
+    # FF7Recomp 2.0.37 (#132 there): Settings > Display > Sharpen, contrast-adaptive sharpening in the
+    # post shaders. FSHDRFlags.w = 4 * sharpen (0..10); FF8's CRT filter uses only .z.
+    ('cfg.h', 'extern long crt_style;   // FF7Recomp (#114)\n',
+     'extern long crt_style;   // FF7Recomp (#114)\nextern long sharpen;   // FF7Recomp (#132)\n'),
+    ('cfg.cpp', 'long crt_style;   // FF7Recomp (#114)\n',
+     'long crt_style;   // FF7Recomp (#114)\nlong sharpen;   // FF7Recomp (#132)\n'),
+    ('cfg.cpp', '\tcrt_style = config["crt_style"].value_or(0);',
+     '\tsharpen = config["sharpen"].value_or(0);   // FF7Recomp (#132): 0 off .. 10\n'
+     '\tif (sharpen < 0 || sharpen > 10) sharpen = 0;\n'
+     '\tcrt_style = config["crt_style"].value_or(0);'),
+    ('renderer.cpp',
+     '        crt_filter ? 1.0f + (float)crt_style : 0.0f,   // FF7Recomp: the post shaders\' CRT filter and its style (#114)\n'
+     '#else\n'
+     '        NULL,\n'
+     '#endif\n'
+     '        NULL\n',
+     '        crt_filter ? 1.0f + (float)crt_style : 0.0f,   // FF7Recomp: the post shaders\' CRT filter and its style (#114)\n'
+     '        4.0f * (float)sharpen   // FF7Recomp (#132)\n'
+     '#else\n'
+     '        NULL,\n'
+     '        NULL\n'
+     '#endif\n'),
+    # FF7Recomp 2.0.38 (#132 there): a shader mod's copies of the post shaders have neither Sharpen nor the CRT filter.
+    ('renderer.cpp',
+     'void Renderer::updateRendererShaderPaths()\n{\n',
+     '#ifdef FFNX_ANDROID\n'
+     'extern "C" void ff7_mods_keep_post_shaders(int on);   // FF7Recomp (#132): src/mods/mods.cpp\n'
+     '#endif\n'
+     'void Renderer::updateRendererShaderPaths()\n{\n'
+     '#ifdef FFNX_ANDROID\n'
+     '    ff7_mods_keep_post_shaders(crt_filter || sharpen > 0);   // FF7Recomp (#132)\n'
+     '#endif\n'),
+    ('../misc/FFNx.post.frag', '\tvec4 color = texture2D(tex_0, v_texcoord0.xy);\n', SHARPEN_READ),
+    ('../misc/FFNx.post.ntscj.frag', '\tvec4 color = texture2D(tex_0, v_texcoord0.xy);\n', SHARPEN_READ),
+    ('../misc/FFNx.post.frag', 'void main()\n{\n', SHARPEN_FUNCS + 'void main()\n{\n'),
+    ('../misc/FFNx.post.ntscj.frag', 'void main()\n{\n', SHARPEN_FUNCS + 'void main()\n{\n'),
+]
+
+# ---- FF7Recomp 2.0.37 parity (#116 there: replayed cached sounds). Applied by hand.
+FF8_EDITS += [
+    # FF7Recomp 2.0.37 (#116 there): a sound played again on its channel while it still sounds reused
+    # its cached stream, whose one decoder then fed two voices: each got half the sound, and the one
+    # that met the end first never counted as ended. The old voice is stopped first, and a stream with
+    # nothing more to give has ended.
+    ('audio.cpp',
+     '\tif (cached && stream->mStream->loop_flag && _engine.isValidVoiceHandle(options->handle)) return true;\n',
+     '\tif (cached && stream->mStream->loop_flag && _engine.isValidVoiceHandle(options->handle)) return true;\n'
+     '#ifdef FFNX_ANDROID\n'
+     '\tif (cached) _engine.stopAudioSource(*stream);   // FF7Recomp (#116)\n'
+     '\t{   // FF7Recomp (#116): the log shows it when sounds pile up\n'
+     '\t\tstatic uint32_t logged;\n'
+     '\t\tconst unsigned voices = _engine.getVoiceCount();\n'
+     '\t\tif (voices >= 40 && (!logged || frame_counter - logged > 1800))\n'
+     '\t\t{\n'
+     '\t\t\tlogged = frame_counter ? frame_counter : 1;\n'
+     '\t\t\tfprintf(stderr, "[audio] %u sounds playing at once (%u heard)\\n", voices, _engine.getActiveVoiceCount());\n'
+     '\t\t}\n'
+     '\t}\n'
+     '#endif\n'),
+    ('audio/vgmstream/vgmstream.cpp',
+     '\t\tmOffset += sample_count;\n',
+     '\t\tmOffset += sample_count;\n'
+     '#ifdef FFNX_ANDROID\n'
+     '\t\tif (sample_count <= 0 && aSamplesToRead > 0 && !(mFlags & AudioSourceInstance::LOOPING)) mOffset = mParent->mSampleCount;   // FF7Recomp (#116): the data ran out, so it has ended\n'
+     '#endif\n'),
+]

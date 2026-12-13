@@ -40,6 +40,9 @@ public class LauncherActivity extends Activity {
     /** FF8: not yet. Achievements page (FF7's achievement list; FFNx's achievement code is FF7's).
      *  Steam sign-in itself stays: Download from Steam uses it. */
     static final boolean ACHIEVEMENTS = false;
+    /** RetroAchievements' own FF8 set (FF7Recomp 2.0.33-2.0.39), Casual mode: the Achievements page
+     *  shows it (without FF7's local set while ACHIEVEMENTS is off). */
+    static final boolean RETRO_ACHIEVEMENTS = true;
     /** Steam achievements: FFNx's FF8 achievement code, unlocks sent to the Steam account
      *  (SteamLink.java), for the edition installed. Settings > Steam shows them. */
     static final boolean STEAM_ACHIEVEMENTS = true;
@@ -408,7 +411,7 @@ public class LauncherActivity extends Activity {
         menu.addView(menuItem("Save states", "states"));
         // Chocobo World (#28): the 2013 release's own extra, shown when that edition or its exe is here
         if (install.has(GameInstall.ED_2013) || ChocoboWorld.exe(install.game) != null) menu.addView(menuItem("Chocobo World", "chocobo"));
-        if (ACHIEVEMENTS) menu.addView(menuItem("Achievements", "achievements"));
+        if (ACHIEVEMENTS || RETRO_ACHIEVEMENTS) menu.addView(menuItem("Achievements", "achievements"));
         settingsButton = menuItem("Settings  ›", "settings");   // › : a page of its own
         menu.addView(settingsButton);
         menu.addView(menuItem("Game files", "game"));
@@ -519,6 +522,20 @@ public class LauncherActivity extends Activity {
                 runOnUiThread(this::refresh);
             }, "steam-after-game").start();
         }
+        // RetroAchievements unlocks (achievements/ra-pending.txt, Casual) the same way: from here once
+        // the game has closed (FF7Recomp sends them while playing; FF8 keeps its game process off the network)
+        if (RETRO_ACHIEVEMENTS && !busy && TestControl.gamePid(this) <= 0) {
+            RetroAchievementsLink link = ra();
+            if (link.signedIn() && !link.signInExpired() && link.waiting() > 0) new Thread(() -> {
+                try {
+                    java.util.List<String> got = link.sync();
+                    if (!got.isEmpty()) android.util.Log.i(RetroAchievementsLink.TAG, "after the game, sent: " + got);
+                } catch (Exception e) {
+                    android.util.Log.w(RetroAchievementsLink.TAG, "after the game, waiting for the next try: " + e.getMessage());
+                }
+                runOnUiThread(this::refresh);
+            }, "ra-after-game").start();
+        }
         Intent ti = getIntent();
         if (ti != null && ti.getBooleanExtra(TestControl.EXTRA_STEAM_QR, false)) {
             ti.removeExtra(TestControl.EXTRA_STEAM_QR);
@@ -600,7 +617,7 @@ public class LauncherActivity extends Activity {
         // position, not back to the top (GitHub #32)
         // a page that is switched off (FF8: not yet) shows Game files instead
         if (!MODS && (page.equals("mods") || page.equals("catalog") || page.equals("downloads"))
-                || !ACHIEVEMENTS && page.equals("achievements")) page = "game";
+                || !ACHIEVEMENTS && !RETRO_ACHIEVEMENTS && page.equals("achievements")) page = "game";
         final int keepY = page.equals(shownPage) ? scrollY : 0;
         shownPage = page;
         switch (page) {
@@ -2141,6 +2158,25 @@ public class LauncherActivity extends Activity {
         });
         col.addView(crtStyles);
         col.addView(space(16));
+        // FF7Recomp 2.0.37 (#132 there): contrast-adaptive sharpening (FFNx's post shaders, tools/ffnx_edit_ff8.py)
+        TextView sharpText = text("", 16, TEXT);
+        android.widget.SeekBar sharp = new android.widget.SeekBar(this);
+        sharp.setMax(10);
+        sharp.setProgress(prefs.getInt("sharpen", 0));
+        Runnable sharpLabel = () -> sharpText.setText("Sharpen: " + (sharp.getProgress() == 0 ? "off" : sharp.getProgress() * 10 + "%")
+                + "\nMakes small details crisper, with hardly any work for the device. Works with Vulkan and OpenGL ES; the TV, Sharp monitor and Soft TV styles above don't use it");
+        sharp.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(android.widget.SeekBar b, int p, boolean user) {
+                if (user) prefs.edit().putInt("sharpen", p).apply();
+                sharpLabel.run();
+            }
+            @Override public void onStartTrackingTouch(android.widget.SeekBar b) { }
+            @Override public void onStopTrackingTouch(android.widget.SeekBar b) { }
+        });
+        sharpLabel.run();
+        col.addView(sharpText);
+        col.addView(sharp);
+        col.addView(space(16));
         slangSection(col);
         col.addView(space(16));
         frameGenSection(col);
@@ -2576,6 +2612,11 @@ public class LauncherActivity extends Activity {
             + "GameNative, so other apps cannot read it. Use GameNative's external storage (SD card) option, then pick "
             + "GameNative/Steam/steamapps/common/FINAL FANTASY VIII on the card. Or copy the folder from a PC.";
 
+    /** FF7Recomp 2.0.31: Android's folder picker will not open Android/data, so a copy made there is found here. */
+    private static final String APP_FOLDER_HINT = "Copying from a PC over USB? Put the \"FINAL FANTASY VIII\" (or "
+            + "\"FINAL FANTASY VIII Remastered\") folder in Android/data/com.ff8recomp/files/game: FF8Recomp finds it there "
+            + "by itself (Android does not let the folder picker open Android/data, so don't pick it there).";
+
     private View gamePage() {
         LinearLayout col = column();
         buildBar = null;
@@ -2615,6 +2656,14 @@ public class LauncherActivity extends Activity {
                     + "FF8_EN.exe and Data) or FINAL FANTASY VIII Remastered (the one with main.zzz). FF8Recomp "
                     + "then turns the game into a native Android app on this device.", 15, TEXT));
             col.addView(space(14));
+            String copied = install.copiedIntoAppFolder();
+            if (copied != null) {
+                col.addView(text("Game files were found in FF8Recomp's own folder ("
+                        + android.net.Uri.parse(copied).getPath() + ").", 15, ACCENT));
+                col.addView(space(8));
+                col.addView(button("Use the copied game files", v -> startJob(JobService.IMPORT, copied)));
+                col.addView(space(14));
+            }
             col.addView(button(install.downloadBegun() ? "Go on downloading from Steam" : "Connect to Steam…",
                     v -> steamDownload()));
             col.addView(text("Sign in once with the Steam app on your phone (a QR code; no password is typed here), "
@@ -2622,6 +2671,8 @@ public class LauncherActivity extends Activity {
                     + "background, with Pause; if it stops, it goes on where it was.", 13, DIM));
             col.addView(space(14));
             col.addView(button("Find my FF8 folder…", v -> pick(PICK_GAME)));
+            col.addView(space(8));
+            col.addView(text(APP_FOLDER_HINT, 13, DIM));
             col.addView(space(8));
             col.addView(text(GAMENATIVE_HINT, 13, DIM));
         } else if (GameBuild.running) {
@@ -3452,32 +3503,108 @@ public class LauncherActivity extends Activity {
     }
 
     // ------------------------------------------------------------------- save states
-    /** The achievements the game tracks (src/ffnx_port/achievements.cpp), offline for now. */
+    private RetroAchievementsLink ra() { return new RetroAchievementsLink(this, install.files); }
+
+    /** The achievements the game tracks (src/ffnx_port/achievements.cpp): RetroAchievements' FF8
+     *  set when signed in (Casual; FF7Recomp 2.0.33-2.0.39), else (ACHIEVEMENTS) the local set. */
     private View achievementsPage() {
-        Achievements ach = new Achievements(install.files);
+        RetroAchievementsLink link = ra();
+        boolean raOn = RETRO_ACHIEVEMENTS && link.signedIn();
+        Achievements ach = new Achievements(install.files, raOn);
         LinearLayout col = column();
-        col.addView(heading("Steam"));
-        steamSection(col);
-        col.addView(space(18));
-        col.addView(heading("Achievements"));
-        col.addView(text("Unlocked while you play; a notice shows in game. This is a local set, kept on this device: "
-                + "RetroAchievements accounts and their official set need RetroAchievements to approve this port first.", 14, DIM));
+        if (ACHIEVEMENTS) {
+            col.addView(heading("Steam"));
+            steamSection(col);
+            col.addView(space(18));
+        }
+        if (RETRO_ACHIEVEMENTS) {
+            col.addView(heading("RetroAchievements"));
+            if (!raOn) {
+                col.addView(text("Sign in with your RetroAchievements account to earn FINAL FANTASY VIII's RetroAchievements set "
+                        + "here. RetroAchievements allows recompiled ports like this one in Casual mode only, so unlocks count as "
+                        + "Casual, never Hardcore. Your password is sent to RetroAchievements once and is not kept on this device.", 14, DIM));
+                col.addView(button("Sign in to RetroAchievements…", v -> raSignIn()));
+            } else {
+                int waiting = link.waiting();
+                col.addView(text("Signed in as " + link.user() + "  ·  Casual mode"
+                        + (waiting > 0 ? "  ·  " + waiting + " unlock" + (waiting == 1 ? "" : "s") + " waiting to be sent" : ""), 16, ACCENT));
+                if (link.signInExpired()) {
+                    col.addView(text("RetroAchievements no longer accepts this sign-in (it expired, or the password changed). Sign in again: "
+                            + "you can keep playing, and your unlocks wait here until then.", 16, TEXT));
+                    col.addView(button("Sign in again…", v -> raSignIn()));
+                }
+                col.addView(text("This is RetroAchievements' own FINAL FANTASY VIII set, made for the PlayStation version. "
+                        + "Achievements that read what this port fills in from the running game work here; the ones that read "
+                        + "other PlayStation memory are marked \"not in this port yet\" and can't unlock until that memory is "
+                        + "mirrored. The set is updated each time you press Play.", 14, DIM));
+                LinearLayout r = row();
+                r.addView(small("Update now", v -> background(() -> {
+                    progress("Getting RetroAchievements");
+                    String got = ra().prepare();
+                    return got == null ? null : got + " achievements can unlock in this port.";
+                })));
+                r.addView(small("Sign out", v -> ff(new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                        .setMessage("Sign out of RetroAchievements?"
+                                + (link.waiting() > 0 ? " Unlocks not sent yet are sent if you sign in again." : ""))
+                        .setPositiveButton("Sign out", (d, w) -> { ra().signOut(); refresh(); })
+                        .setNegativeButton("Cancel", null)
+                        .show())));
+                col.addView(r);
+            }
+            col.addView(space(18));
+        }
+        if (!raOn && !ACHIEVEMENTS) return scroll(col);
+        col.addView(heading(raOn ? "FINAL FANTASY VIII (RetroAchievements)" : "Achievements"));
+        if (!raOn) col.addView(text("Unlocked while you play; a notice shows in game. This is a local set, kept on this device.", 14, DIM));
         if (!ach.haveSet) {
-            col.addView(text("\nStart the game once to set them up.", 16, DIM));
+            col.addView(text(raOn ? "\nPress Play (or Update now) to get the set." : "\nStart the game once to set them up.", 16, DIM));
             return scroll(col);
         }
         col.addView(text(ach.unlockedCount() + " of " + ach.list.size() + " unlocked  ·  " + ach.points(true) + " of "
-                + ach.points(false) + " points", 16, ACCENT));
+                + ach.points(false) + " points" + (raOn ? "  ·  " + ach.runnable() + " can unlock in this port" : ""), 16, ACCENT));
         java.text.DateFormat df = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT);
         for (Achievements.Ach a : ach.list) {
             LinearLayout r = column();
             r.setPadding(0, dp(8), 0, dp(8));
             boolean on = a.unlockedAt != 0;
             r.addView(text((on ? "★ " : "☆ ") + a.title + "  (" + a.points + ")", 18, on ? TEXT : DIM));
-            r.addView(text(a.description + (on ? "  ·  unlocked " + df.format(new java.util.Date(a.unlockedAt * 1000)) : ""), 13, DIM));
+            String when = on ? (a.unlockedAt > 1 ? "  ·  unlocked " + df.format(new java.util.Date(a.unlockedAt * 1000)) : "  ·  unlocked") : "";
+            r.addView(text(a.description + when + (!on && !a.runsHere ? "  ·  not in this port yet" : ""), 13, DIM));
             col.addView(r);
         }
         return scroll(col);
+    }
+
+    /** The player's own RetroAchievements username and password (the password only goes to RA). */
+    private void raSignIn() {
+        LinearLayout f = column();
+        f.setPadding(dp(24), dp(8), dp(24), dp(8));
+        EditText user = new EditText(this);
+        user.setHint("RetroAchievements username");
+        user.setSingleLine(true);
+        EditText pass = new EditText(this);
+        pass.setHint("Password");
+        pass.setSingleLine(true);
+        pass.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        f.addView(user);
+        f.addView(pass);
+        ff(new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("RetroAchievements (Casual)")
+                .setView(f)
+                .setPositiveButton("Sign in", (d, w) -> {
+                    String u = user.getText().toString(), p = pass.getText().toString();
+                    if (u.trim().isEmpty() || p.isEmpty()) return;
+                    background(() -> {
+                        progress("Signing in to RetroAchievements");
+                        String name = ra().signIn(u, p);
+                        progress("Getting RetroAchievements");
+                        String got;
+                        try { got = ra().prepare(); } catch (Exception e) { return "Signed in as " + name + ". The set could not be downloaded yet: " + e.getMessage(); }
+                        return "Signed in as " + name + ". " + got + " of FINAL FANTASY VIII's achievements can unlock in this port (Casual mode).";
+                    });
+                })
+                .setNegativeButton("Cancel", null)
+                .show());
     }
 
     // ------------------------------------------------------------------ report a problem
@@ -3718,6 +3845,12 @@ public class LauncherActivity extends Activity {
                 steamOn = steam().active();
             }
             install.steamAchievements = steamOn;
+            if (RETRO_ACHIEVEMENTS && ra().signedIn()) {   // RetroAchievements' set and your unlocks (Casual)
+                progress("Getting RetroAchievements");
+                try { ra().prepare(); } catch (Exception e) { android.util.Log.w(RetroAchievementsLink.TAG, "offline: " + e.getMessage()); }
+            } else {
+                new File(install.files, "achievements/ra-set.txt").delete();
+            }
             if (cloudSaves()) {
                 progress("Syncing saves with Steam Cloud");
                 syncCloudSaves();
@@ -3725,6 +3858,7 @@ public class LauncherActivity extends Activity {
             }
             install.crtFilter = prefs.getBoolean("crt_filter", false);
             install.crtStyle = prefs.getInt("crt_style", 0);
+            install.sharpen = prefs.getInt("sharpen", 0);   // FF7Recomp 2.0.37
             FrameGen.write(install.files, prefs.getBoolean("framegen", false) && FrameGen.dll(install.files).isFile());
             {   // the RetroArch shader preset (Vulkan and OpenGL ES)
                 String sp = slangPreset();

@@ -734,3 +734,44 @@ repository.
   Item); D-pad Down three times moved the gold outline GF -> Magic -> Item, row by row. With
   battle_menu_full on, the battle opened in the full view (header, tabs, enemy, party, deck, Close).
   Not tested: the Limit button beside Attack (no Limit was ready).
+
+## 2026-12-13: 0.4.20 -- FF7Recomp 2.0.31, 2.0.33-2.0.40 parity; #32 faster touch commands
+- Android/data import (FF7 2.0.31): GameInstall.copiedIntoAppFolder() looks through files/ (and
+  getExternalFilesDirs) for FF8_EN.exe + Data/lang-en (2013: the app folder is imported, importGame
+  searches it) or FFVIII_EN.exe.dat + main.zzz + other.zzz (Remastered: that folder). Local import =
+  file:// tree; children/copyDoc read files; placed() keeps a file already in place or renames it
+  (same storage) instead of copying. Thor: with ff8_en.exe moved aside, Game files showed "Game files
+  were found in FF8Recomp's own folder" + Use the copied game files (Remastered layout). The import
+  itself was NOT run (it would have replaced the Thor's installed game).
+- RetroAchievements (FF7 2.0.33-2.0.39): RetroAchievementsLink.java from FF7 2.0.39 (game 11270,
+  title check "final fantasy viii", UA FF8Recomp/<ver>), Achievements page shown by RETRO_ACHIEVEMENTS
+  (FF7's local set stays off). Unlocks are sent by the launcher once the game has closed (FF8 keeps
+  the game process off the network). The set (155, signed in on the Thor) reads PS1 RAM:
+  0x077378 = the savemap (the PC savemap_ff8 as is, 0x13A0 bytes: char exp +0x494 = 0x07780C, play
+  time +0xCD0 = 0x078048), 0x05F14E = current field (maplist index; 130 bdifrit1, 129-134 the Fire
+  Cavern), 0x082C08 = encounter (FFNx global_battle_encounter_id_1CFF6E0: 636 in a Jelleye battle),
+  0x0704A8 = mode (0 field, 3 battle, 8 Triple Triad; world map/menu unknown -> 0xFF; 4 unknown, so
+  the 4 achievements testing for it don't run: Mirrors.testsUnknownMode), 0x0 = zeros. 81 of 155 run.
+  Not mirrored: 0xED154 (battle end 255 -> 30/60; 22 achievements), 0x1D30FC (Triple Triad), the
+  0x78760 + 0x1D0 battle records (not the PC's layout), 0x5D9B2, 0x830B0.
+  Load protection: FF8's title runs as a field with an empty savemap, then the save loads; the field id
+  comes a few frames after the savemap. A save's play time jump (or entering play) holds every
+  achievement for 30 frames, reset each frame but still read (so "d" is this game's value), and the
+  menus/swirl pause it without a reset. Thor (test save, disc 2): "Garden Authority" (story 750 on
+  field 257) unlocked on load three times while this was worked out (removed from ra-pending.txt each
+  time, never sent); with the final code nothing unlocks on load.
+- Sharpen (FF7 2.0.37): FFNx sharpen, FSHDRFlags.w = 4 * level, post shaders (tools/ffnx_edit_ff8.py,
+  applied by hand); a shader mod's post shaders give way while Sharpen or the CRT filter is on (2.0.38,
+  ff7_mods_keep_post_shaders). Thor: visibly sharper world map at 100%, Vulkan.
+- Replayed cached sounds (FF7 2.0.37 #116): audio.cpp / vgmstream.cpp edits as FF7 (not reproduced).
+- State load after a language change (FF7 #133): FF8 records the language in the state's settings
+  (not for English, so older states still load) and refuses a state from another language.
+- Hext (FF7 2.0.40 #134): writes to the PE header page skipped; push+ret returns in x86_interp.c.
+- Not for FF8: 2.0.35 mod font (FF8's GameFont is FF7's and finds no font), #131 cache clear (FF8 has no
+  mod-cache clearing), 2.0.38 timeKillEvent (only FFNx's FF7 sound code kills a game timer).
+- #32 touch commands: a tapped command's row is written (0x1D76843) and checked next frame; presses
+  are held 2 frames and released 2 (were 4 + 7: about 0.73 s each at the battle's 15 frames a second).
+  Thor: Magic (4th row) tapped -> cursor there by 0.37 s, Magic list open by 0.56-0.74 s (was 3 presses
+  + OK). A target written directly does not stay (the game puts the hand back), so targets still go
+  by presses, now quicker (Zell from Jelleye: 5 steps).
+

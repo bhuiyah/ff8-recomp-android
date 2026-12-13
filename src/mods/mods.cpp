@@ -822,11 +822,21 @@ static std::vector<std::string> watched_prefixes() {
     return prefixes;
 }
 
+static bool g_keep_post_shaders = false;   // FF7Recomp 2.0.38 (#132 there), under g.lock
+
+extern "C" void ff7_mods_keep_post_shaders(int on) {
+    std::lock_guard<std::mutex> lk(g.lock);
+    g_keep_post_shaders = on != 0;
+}
+
 extern "C" const char *ff7_mods_redirect(const char *rel_in, char *buf, unsigned n) {
     if (!rel_in || !n) return nullptr;
     std::lock_guard<std::mutex> lk(g.lock);
     if (g.map.empty()) return nullptr;
     const std::string rel = norm_key(rel_in);
+    // a shader mod ships all of FFNx's shaders, the post ones too, without our Sharpen and CRT
+    // filter: ours stay while either is on (FF7Recomp 2.0.38, #132 there)
+    if (g_keep_post_shaders && rel.compare(0, 18, "shaders/ffnx.post.") == 0) return nullptr;
     for (const std::string &p : watched_prefixes()) {
         if (rel.compare(0, p.size(), p) != 0) continue;
         auto it = g.map.find(rel.substr(p.size()));

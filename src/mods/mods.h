@@ -47,6 +47,10 @@ char *ff7_mods_conflicts_json(const char *profile_path);
 /* Number of game paths the loaded mods replace (0 = no mods). */
 unsigned ff7_mods_count(void);
 
+/* 1: FFNx's post shaders (shaders/FFNx.post.*) stay ours whatever the mods replace: they draw
+ * Sharpen and the CRT filter, which a mod's copy does not have. 0 (default): as any file. */
+void ff7_mods_keep_post_shaders(int on);
+
 /* The enabled mods' hext patch files in the order 7th Heaven applies them (lowest-priority
  * mod first, so the highest-priority mod's bytes win): cb(mod, file, text, len, ctx). */
 typedef void (*ff7_mods_hext_cb)(const char *mod, const char *file, const char *text, unsigned len, void *ctx);

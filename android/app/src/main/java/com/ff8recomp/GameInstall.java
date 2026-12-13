@@ -146,6 +146,50 @@ final class GameInstall {
     static final String REMASTER_MARKER = "FFVIII.exe";
     static final String[] REMASTER_FILES = { "main.zzz", "other.zzz" };
 
+    /**
+     * FF7Recomp 2.0.31 (#127 there): game files copied by hand (over USB) into the app's own folder,
+     * Android/data/com.ff8recomp/files (on this device or its SD card), which Android's folder picker
+     * will not open. Returns the folder to import from as a file:// URI, or null: for the 2013 release
+     * the app folder (importGame searches it), for the Remastered the folder holding main.zzz.
+     */
+    String copiedIntoAppFolder() {
+        if (hasGame() || downloadBegun()) return null;
+        List<File> roots = new ArrayList<>();
+        roots.add(files);
+        File[] ext = ctx.getExternalFilesDirs(null);
+        if (ext != null) for (File f : ext) if (f != null && !roots.contains(f)) roots.add(f);
+        for (File r : roots) {
+            File[] found = new File[3];   // FF8_EN.exe, a Data folder with lang-en, the Remastered's folder
+            int[] budget = { 20000 };
+            look(r, 0, found, budget);
+            if (found[0] != null && found[1] != null) return Uri.fromFile(r).toString();
+            if (found[2] != null) return Uri.fromFile(found[2]).toString();
+        }
+        return null;
+    }
+
+    private static void look(File dir, int depth, File[] found, int[] budget) {
+        if (depth > 6 || (found[0] != null && found[1] != null) || found[2] != null) return;
+        File[] kids = dir.listFiles();
+        if (kids == null) return;
+        for (File k : kids) {
+            if (--budget[0] < 0) return;
+            String lower = k.getName().toLowerCase(Locale.ROOT);
+            if (!k.isDirectory()) {
+                if (lower.equals("ff8_en.exe") && k.length() > 0) found[0] = k;
+                else if (lower.equals("ffviii_en.exe.dat") && new File(dir, "main.zzz").isFile() && new File(dir, "other.zzz").isFile())
+                    found[2] = dir;
+                continue;
+            }
+            if (lower.equals("data")) {
+                if (new File(k, "lang-en").isDirectory()) found[1] = k;
+                continue;
+            }
+            if (SKIP.contains(lower) || lower.equals("savestates") || lower.equals("build") || lower.equals("saves")) continue;
+            look(k, depth + 1, found, budget);
+        }
+    }
+
     /** Present while a download from Steam is unfinished (SteamFiles): the game is not complete. */
     File steamDownloading() { return new File(game, ".steam-download"); }
     /** The same for one edition: the other one stays playable meanwhile. */
@@ -206,8 +250,34 @@ final class GameInstall {
      *  (same size) are kept. A new import copies everything, so it also repairs damaged files. */
     boolean skipCopied;
 
+    /** A folder inside the app's own storage (FF7Recomp 2.0.31), given as a file:// URI: Android's
+     *  folder picker refuses Android/data, but the app reads its own folder directly. Doc ids are paths. */
+    private static boolean local(Uri tree) { return "file".equals(tree.getScheme()); }
+
+    /** A file of a local import already where it goes, or moved there (same storage): nothing to copy. */
+    private static boolean placed(Uri tree, String id, File dst) throws IOException {
+        if (!local(tree)) return false;
+        File src = new File(id);
+        if (src.getCanonicalPath().equals(dst.getCanonicalPath())) return true;
+        return !dst.exists() && src.renameTo(dst);
+    }
+
     private List<Doc> children(Uri tree, String parentId) {
         List<Doc> out = new ArrayList<>();
+        if (local(tree)) {
+            File[] kids = new File(parentId).listFiles();
+            if (kids == null) return out;
+            java.util.Arrays.sort(kids);
+            for (File k : kids) {
+                Doc d = new Doc();
+                d.id = k.getPath();
+                d.name = k.getName();
+                d.dir = k.isDirectory();
+                if (!d.dir) d.size = k.length();
+                out.add(d);
+            }
+            return out;
+        }
         Uri u = DocumentsContract.buildChildDocumentsUriUsingTree(tree, parentId);
         String[] cols = { DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME,
                           DocumentsContract.Document.COLUMN_MIME_TYPE, DocumentsContract.Document.COLUMN_SIZE };
@@ -307,7 +377,7 @@ final class GameInstall {
      * Returns null on success, else what is wrong.
      */
     String importGame(Uri tree, Progress p) throws IOException {
-        String root = DocumentsContract.getTreeDocumentId(tree);
+        String root = local(tree) ? tree.getPath() : DocumentsContract.getTreeDocumentId(tree);
         List<Doc> exes = new ArrayList<>();
         List<String> exeWhere = new ArrayList<>();
         Doc atRoot = path(tree, root, "FF8_EN.exe");
@@ -338,7 +408,9 @@ final class GameInstall {
         if (err != null) return err;
         chocoboWorld(tree, root, exeWhere);
         // (the Remastered, when it is here too, stays: Game files switches between them)
-        copyTree(tree, datas.get(0).id, new File(game, "Data"), p, "Data");
+        File dataOut = new File(game, "Data");
+        if (placed(tree, datas.get(0).id, dataOut)) p.update("Moved the Data folder");   // same storage: no second copy
+        else copyTree(tree, datas.get(0).id, dataOut, p, "Data");
         List<String> missing = missingFiles(ED_2013);
         if (!missing.isEmpty())
             return "the game's Data folder here is incomplete, these files are missing: " + String.join(", ", missing)
@@ -357,7 +429,7 @@ final class GameInstall {
         game.mkdirs();
         p.update("Checking FFVIII_EN.exe.dat");
         File tmp = new File(game, "FFVIII_EN.exe.dat");
-        copyDoc(tree, dat.id, tmp);
+        if (!placed(tree, dat.id, tmp)) copyDoc(tree, dat.id, tmp);
         byte[] pe = RemasterExe.decode(readAll(new java.io.FileInputStream(tmp)));
         if (!GameBuild.REMASTER_SHA1.equals(sha1(pe)))
             return "this FFVIII_EN.exe.dat (the Remastered's English program) is not the one the game is built from: SHA-1 "
@@ -366,6 +438,7 @@ final class GameInstall {
             File f = new File(game, REMASTER_FILES[i]);
             JobService.checkPause();
             if (skipCopied && zzz[i].size > 0 && f.isFile() && f.length() == zzz[i].size) continue;
+            if (placed(tree, zzz[i].id, f)) { p.update("Moved " + REMASTER_FILES[i]); continue; }
             p.update("Copying " + REMASTER_FILES[i] + " (" + (zzz[i].size >> 20) + " MB)");
             copyDoc(tree, zzz[i].id, f);
         }
@@ -461,6 +534,10 @@ final class GameInstall {
     }
 
     private void copyDoc(Uri tree, String id, File dst) throws IOException {
+        if (local(tree)) {
+            try (InputStream in = new java.io.FileInputStream(id)) { copy(in, dst); }
+            return;
+        }
         Uri u = DocumentsContract.buildDocumentUriUsingTree(tree, id);
         try (InputStream in = ctx.getContentResolver().openInputStream(u)) {
             if (in == null) throw new IOException("cannot read " + id);
@@ -563,6 +640,7 @@ final class GameInstall {
     boolean openGl;             // Settings > Display > Renderer: OpenGL ES instead of Vulkan
     boolean fillHeight;         // Settings > Display > "4:3, battles at full height" (#14)
     boolean crtFilter;          // Settings > Display > CRT filter (FFNx crt_filter, an FF7Recomp edit)
+    int sharpen;                // Settings > Display > Sharpen (FF7Recomp 2.0.37): 0 off .. 10 (FFNx sharpen, an FF7Recomp edit)
     int crtStyle;               // its style (FF7Recomp #114): 0 classic, 1 curved TV, 2 sharp monitor, 3 soft TV (FFNx crt_style)
     boolean analogControls;     // Settings > Controller > Analog stick (FFNx's analogue controls and auto run)
     int resolutionScale;        // Settings > Display > Resolution: 1-4 times the original, 0 automatic
@@ -612,6 +690,7 @@ final class GameInstall {
         toml = set(toml, "show_fps", showFps ? "true" : "false");
         toml = set(toml, "crt_filter", crtFilter ? "true" : "false");
         toml = set(toml, "crt_style", Integer.toString(crtStyle));
+        toml = set(toml, "sharpen", Integer.toString(sharpen));
         // FFNx's version and renderer lines: debug text drawn every frame, not worth the work
         toml = set(toml, "show_version", "false");
         toml = set(toml, "show_renderer_backend", "false");

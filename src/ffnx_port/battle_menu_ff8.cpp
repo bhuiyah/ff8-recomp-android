@@ -132,7 +132,9 @@ bool targeting(uint16_t *cur, uint16_t *can, bool steering = false) {
 // ---- steering ---------------------------------------------------------------------------
 constexpr unsigned short PAD_UP = 0x0001, PAD_DOWN = 0x0002, PAD_LEFT = 0x0004, PAD_RIGHT = 0x0008;
 constexpr unsigned short PAD_OK = 0x1000, PAD_CANCEL = 0x2000;   // FF8: A confirms, B cancels
-constexpr int k_hold = 4, k_gap = 7, k_max_steps = 60;           // FF7Recomp's tested steering
+// A press is held k_hold game frames and released k_gap (FF7Recomp's 4 + 7 took most of a second
+// per press at the battle's 15 frames a second: GitHub #32 "takes FOREVER")
+constexpr int k_hold = 2, k_gap = 2, k_max_steps = 60;
 constexpr int k_max_oks = 12;                                     // OK retried for ~4 s of attack animation
 
 enum Goal { G_NONE, G_CMD, G_LIMIT, G_UNUSED3, G_LIST, G_TARGET, G_BACK, G_DRAW, G_STOCK };
@@ -148,6 +150,7 @@ struct Steer {
     int held = 0;                       // the Limit: frames Right has been held
     int oks = 0;                        // OK presses so far (the game drops presses while an attack plays)
     bool move_only = false;             // the D-pad's moves (ff8_bm_filter_pad): no OK at the goal
+    bool direct = false;                // the cursor / hand was put on the goal directly (#32); presses if it didn't stay
 } g;
 
 void press(unsigned short b, bool fin) { ff7_platform_pad_inject(b); g.phase = 1; g.timer = k_hold; g.final_press = fin; }
@@ -293,6 +296,11 @@ extern "C" void ff8_bm_tick() {
         if (st != 7) { ff7_platform_pad_inject(0); s.goal = G_NONE; return; }
         const int want = s.goal == G_LIMIT ? 0 : s.a;
         const int row = rd<uint8_t>(k_cmd_cur);
+        if (row != want && !s.direct && want >= 0 && want < 4) {   // #32: the row set at once, checked next frame
+            *(volatile uint8_t *)(uintptr_t)k_cmd_cur = (uint8_t)want;
+            s.direct = true; s.phase = 2; s.timer = 2;
+            return;
+        }
         if (s.held == 0) {
             if (row < want) { press(PAD_DOWN, false); return; }
             if (row > want) { press(PAD_UP, false); return; }
