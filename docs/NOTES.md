@@ -735,6 +735,22 @@ repository.
   battle_menu_full on, the battle opened in the full view (header, tabs, enemy, party, deck, Close).
   Not tested: the Limit button beside Attack (no Limit was ready).
 
+## 2026-12-14: 0.4.22 -- mod cache size limit, clear when the game closes (#34, FF7Recomp #75 parity)
+- src/mods/mods.cpp: FF7Recomp's #75 code as is. <files>/modcache.txt "limit_mb=N" (launcher, at
+  Play); the game counts the profile's cache folders at start (background thread) and each file
+  it uses or unpacks; over the limit it deletes the files used longest ago down to 90%, never one
+  used in the last minute or the last one used (checks under cl.lock, inside g.lock). Test hooks:
+  FF7_MODCACHE_LIMIT_BYTES, FF7_MODCACHE_GUARD_S (env.txt works on the device). PC tests 127/127.
+- Launcher: Settings > Mod cache > Size limit (No limit / 500 MB / 1 / 2 / 4 GB) and "Clear it when
+  the game closes" (modcache_used flag set at Play; onResume clears once the game process is gone,
+  retried every 2 s while it is still listed or Play was pressed < 15 s ago). TestControl keys
+  modcache_limit_mb, modcache_clear_on_close.
+- Thor (Remastered): "mod cache limit 500 MB" / "mod cache: 1 file(s)" in ff8.log; after STOP the
+  launcher logged "mod cache cleared after the game (300 KB)". The Thor's mods unpack nothing while
+  playing (SkipIntro is hext only), so eviction itself is covered by the PC tests.
+- #34's other request, the world map on the bottom screen: WorldMap.java is FF7's (wm0.map) and
+  never used by FF8; FF8 needs its own from wmx.obj plus the world module's party position. Open.
+
 ## 2026-12-14: 0.4.21 -- live area map on the bottom screen (FF7/FF8/FF9 parity, from PSXRecomp)
 - src/ffnx_port/fieldmap_ff8.cpp: when *current_field_id changes (the companion snapshot, game
   thread), a worker thread reads that field from the player's own field archive (2013:

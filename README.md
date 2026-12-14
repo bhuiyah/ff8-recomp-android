@@ -76,6 +76,8 @@ and I would rather you know before you install it.
   `.iro`/`.iroj` files, installed and switched on in the launcher. Mods that patch the game's
   code (`.hext`) work; mods that carry Windows DLLs are skipped. The mods can live in a folder of
   their own, for example on the SD card (Settings > Storage > Mods folder).
+  The mod cache (unpacked mod files) can be kept under a size limit, or emptied each time the game
+  closes (Settings > Mod cache).
 - Dual-screen devices (the Thor's lower screen): the party's HP, junctions, magic, GFs, items
   and Triple Triad cards, enemy HP in battles, and buttons for 2x speed, random battles off,
   save states and the menu. In battle the HP goes on the top screen, over the battle, and the

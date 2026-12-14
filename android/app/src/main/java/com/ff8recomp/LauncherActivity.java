@@ -501,6 +501,9 @@ public class LauncherActivity extends Activity {
         ticker.post(buildTick);
         testPlay(getIntent(), 0);
         testProfiles(getIntent(), 0);
+        front = true;
+        clearTries = 0;
+        clearModCacheAfterGame();
         if (cloudAfterGame && !busy && cloudSaves() && TestControl.gamePid(this) <= 0) {
             cloudAfterGame = false;
             new Thread(() -> {
@@ -567,6 +570,7 @@ public class LauncherActivity extends Activity {
         super.onPause();
         queue.setListener(null);
         ticker.removeCallbacks(buildTick);
+        front = false;
     }
 
     // ------------------------------------------------------------------- pages
@@ -2508,6 +2512,31 @@ public class LauncherActivity extends Activity {
                     .setNegativeButton("Cancel", null)
                     .show());
         }));
+        // #34 (FF7Recomp #75): keep it small on phones low on storage
+        col.addView(space(12));
+        col.addView(text("Size limit", 16, TEXT));
+        col.addView(text("While you play, the files used longest ago are deleted to stay under it.", 14, DIM));
+        RadioGroup limits = new RadioGroup(this);
+        int curLimit = prefs.getInt("modcache_limit_mb", 0);
+        for (int mb : new int[] { 0, 500, 1024, 2048, 4096 }) {
+            RadioButton rb = new RadioButton(this);
+            rb.setId(View.generateViewId());
+            rb.setText(mb == 0 ? "No limit" : mb < 1024 ? mb + " MB" : (mb / 1024) + " GB");
+            rb.setTextColor(TEXT);
+            rb.setTextSize(16);
+            rb.setOnClickListener(x -> prefs.edit().putInt("modcache_limit_mb", mb).apply());
+            limits.addView(rb);
+            if (mb == curLimit) rb.setChecked(true);
+        }
+        col.addView(limits);
+        CheckBox onClose = new CheckBox(this);
+        onClose.setText("Clear it when the game closes\nEach time you leave the game, the mod cache is emptied. "
+                + "Places load a little slower the first time in each session");
+        onClose.setTextColor(TEXT);
+        onClose.setTextSize(16);
+        onClose.setChecked(prefs.getBoolean("modcache_clear_on_close", false));
+        onClose.setOnCheckedChangeListener((b, on) -> prefs.edit().putBoolean("modcache_clear_on_close", on).apply());
+        col.addView(onClose);
         CheckBox refresh = new CheckBox(this);   // FF7Recomp #106
         refresh.setText("Clear it after updates\nAfter an app update the mod cache and the app's cache are emptied, "
                 + "and a mod's unpacked files are deleted when the mod is updated or replaced");
@@ -3819,6 +3848,33 @@ public class LauncherActivity extends Activity {
                 .show());
     }
 
+    private static long sPlayPressed = -15000;   // elapsedRealtime of the last Play
+    private boolean front;                       // between onResume and onPause
+    private int clearTries;
+    private final Runnable clearModCacheLater = () -> { if (front) clearModCacheAfterGame(); };
+
+    /** #34 (FF7Recomp #75): empties the mod cache after a game, when "Clear it when the game closes"
+     *  is on. The flag is saved, so a launcher restarted while the game ran still clears it. A game
+     *  about to start (Play pressed in the last 15 s) or still on its way out is looked at again later. */
+    private void clearModCacheAfterGame() {
+        if (!prefs.getBoolean("modcache_used", false)) return;
+        boolean starting = busy || android.os.SystemClock.elapsedRealtime() - sPlayPressed < 15000;
+        if (starting || TestControl.gamePid(this) > 0) {
+            ticker.removeCallbacks(clearModCacheLater);
+            if (clearTries++ < 20) ticker.postDelayed(clearModCacheLater, 2000);
+            return;
+        }
+        prefs.edit().putBoolean("modcache_used", false).apply();
+        if (!prefs.getBoolean("modcache_clear_on_close", false) || install == null) return;
+        File dir = modCache();
+        new Thread(() -> {
+            long n = dir.exists() ? Storage.size(dir) : 0;
+            if (TestControl.gamePid(this) > 0) return;     // started again meanwhile
+            ModDownloader.deleteTree(dir);
+            android.util.Log.i("FF8Launcher", "mod cache cleared after the game (" + ModDownloader.human(n) + ")");
+        }, "modcache-clear").start();
+    }
+
     /** Play, resuming save-state slot n (this launch only; the Start setting is unchanged). */
     private void playFrom(int n) {
         play("resume " + n);
@@ -3829,6 +3885,7 @@ public class LauncherActivity extends Activity {
     private void play(String quickbootOverride) {
         if (busy || !install.hasGame()) return;
         if (!ready()) { show("game"); return; }
+        sPlayPressed = android.os.SystemClock.elapsedRealtime();
         background(() -> {
             progress("Preparing");
             String missing = install.missingMessage();
@@ -3874,6 +3931,8 @@ public class LauncherActivity extends Activity {
                                   renderScaleCap());
             refreshCaches();                                                   // FF7Recomp #106
             install.writeQuickboot(quickbootOverride != null ? quickbootOverride : quickboot());
+            install.writeModCacheLimit(prefs.getInt("modcache_limit_mb", 0));   // #34
+            prefs.edit().putBoolean("modcache_used", true).apply();
             // the boosters and controller extras that are off (FF8: not yet) start neutral: 1x speed,
             // random battles on, no battle enhancement, no save anywhere, 1x gil / EXP / AP, no
             // hold-to-repeat, no rumble

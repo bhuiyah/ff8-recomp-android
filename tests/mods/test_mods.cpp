@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <string>
@@ -35,6 +36,13 @@ static void mkdir_p(const std::string &p) {
     for (size_t i = 1; i <= p.size(); i++) if (i == p.size() || p[i] == '/') mkdir_one(p.substr(0, i));
 }
 static bool exists(const std::string &p) { struct stat st; return stat(p.c_str(), &st) == 0; }
+static void setenv_(const char *k, const char *v) {
+#if defined(_WIN32)
+    _putenv_s(k, v);
+#else
+    setenv(k, v, 1);
+#endif
+}
 
 static std::string redirect(const char *rel) {
     char buf[1024];
@@ -262,6 +270,40 @@ int main(int argc, char **argv) {
     char dds[1024];
     CHECK(ff8_demaster_dds("textures/battle.fs/hd_new/D0C000_0.png", dds, sizeof dds) && slurp(dds) == "d0c000_0.dds");
     CHECK(!ff8_demaster_dds("textures/battle.fs/hd_new/d0c000_1.png", dds, sizeof dds) && !ff8_demaster_dds("data/x.png", dds, sizeof dds));
+
+    // ---- the mod cache's size limit (FF7Recomp #75, FF8Recomp #34): over it, the files used longest
+    // ago go, down to 90%, never the one used last; they are unpacked again when used. No
+    // one-minute guard here.
+    {
+        const std::string td = cache + "/test.iro/base/field", big = cache + "/test.iro/base/kernel/big.bin";
+        const unsigned long long B = (unsigned long long)slurp(dir + "/lzma_expected.bin").size();
+        const std::string lim = std::to_string(B + 20);                 // B + 21 is over it
+        std::filesystem::remove_all(cache + "/test.iro");
+        std::filesystem::remove_all(cache + "/folder_mod");
+        setenv_("FF7_MODCACHE_GUARD_S", "0");
+        setenv_("FF7_MODCACHE_LIMIT_BYTES", lim.c_str());
+        CHECK(ff7_mods_load((dir + "/profile_default.xml").c_str(), cache.c_str()) == 0);
+        CHECK(ff7_mods_cache_bytes() == 0);
+        CHECK(redirect("data/field/raw.bin") == "raw contents");             // 12 bytes
+        CHECK(redirect("data/field/abc.bin") == "ABCABCABC");                // 9: 21 in all
+        CHECK(ff7_mods_cache_bytes() == 21 && exists(td + "/raw.bin") && exists(td + "/abc.bin"));
+        CHECK(redirect("data/lang-en/kernel/big.bin").size() == B);          // B + 21 > limit
+        CHECK(!exists(td + "/raw.bin") && !exists(td + "/abc.bin") && exists(big));   // oldest gone, newest kept
+        CHECK(ff7_mods_cache_bytes() == B);
+        CHECK(redirect("data/field/raw.bin") == "raw contents" && exists(td + "/raw.bin"));   // unpacked again
+        CHECK(ff7_mods_cache_bytes() == B + 12);
+        // a new run counts what is there; the next file over the limit evicts big.bin, used longest ago
+        CHECK(ff7_mods_load((dir + "/profile_default.xml").c_str(), cache.c_str()) == 0);
+        CHECK(ff7_mods_cache_bytes() == B + 12);
+        CHECK(redirect("data/field/raw.bin") == "raw contents");             // reused: now the newest use
+        CHECK(redirect("data/field/abc.bin") == "ABCABCABC");                // B + 21 > limit
+        CHECK(!exists(big) && exists(td + "/raw.bin") && exists(td + "/abc.bin"));
+        CHECK(ff7_mods_cache_bytes() == 21);
+        setenv_("FF7_MODCACHE_LIMIT_BYTES", "");
+        CHECK(ff7_mods_load((dir + "/profile_default.xml").c_str(), cache.c_str()) == 0);
+        CHECK(ff7_mods_cache_bytes() == 0);                                  // no limit: not counted
+        CHECK(redirect("data/lang-en/kernel/big.bin").size() == B && exists(td + "/raw.bin") && exists(td + "/abc.bin"));
+    }
 
     // ---- no profile: nothing redirected
     CHECK(ff7_mods_load((dir + "/missing.xml").c_str(), cache.c_str()) == 0);
