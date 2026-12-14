@@ -267,6 +267,7 @@ std::string ff8_area_name(unsigned id) {
     return id < areas.size() ? areas[id] : std::string();
 }
 std::string ff8_fieldmap_live(bool on_field);   // fieldmap_ff8.cpp: the Map tab's live part
+std::string ff8_worldmap_live(bool on_world);   // worldmap_ff8.cpp: the same on the world map
 
 std::string ff8_companion_snapshot() {
     savemap_ff8 *sm = ff8_externals.savemap;
@@ -312,6 +313,7 @@ std::string ff8_companion_snapshot() {
         j += b;
     }
     j += ff8_fieldmap_live(mode == MODE_FIELD);   // the Map tab: where the party is on this field
+    j += ff8_worldmap_live(mode == MODE_WORLDMAP);   // the Map tab on the world map
 
     // the party: up to 3 members (0xFF ends the list)
     j += "\"party\":[";

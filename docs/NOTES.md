@@ -735,6 +735,39 @@ repository.
   battle_menu_full on, the battle opened in the full view (header, tabs, enemy, party, deck, Close).
   Not tested: the Limit button beside Attack (no Limit was ready).
 
+## 2026-12-14: 0.4.23 -- the world map on the bottom screen (#34)
+- WorldMap8.java draws FF8's world once from the player's own world\dat\wmx.obj and texl.obj (2013:
+  Data/lang-en/world.fs/.fi/.fl, texl LZS, wmx stored; Remastered: data\world.* in main.zzz, both
+  stored) into files/worldmap8-1.png (2048 x 1536, 64 px a segment).
+  - wmx.obj: 835 segments of 0x9000 bytes, the first 768 the world as 32 x 24 (the rest are the
+    story's alternatives, unused here). A segment: u32 group, 16 u32 block offsets; 4 x 4 blocks
+    of 2048 units: u8 polygons, u8 vertices, u8 normals, pad; polygons of 16 bytes (vertex x3,
+    normal x3, u/v x3, texture, ground type, 2 flags); vertices s16 x, y (height), z, pad. z grows
+    north inside a block (the picture uses -z).
+  - The texture byte: high nibble = which TIM of texl.obj (0x12800 bytes each: 256 x 256, 8 bit,
+    16 CLUTs), low nibble = its CLUT and 64 x 64 tile (the UVs are absolute in the TIM). Each
+    pixel takes its texel. Ground type 34 is the open sea (animated water from wmset at run time),
+    tinted blue by the texel's brightness.
+- src/ffnx_port/worldmap_ff8.cpp: the party's live position. Found on the Thor (Remastered, Slot 1
+  block 30, Centra): memory dumps standing and after three walks; the save's char_pos (-26326,
+  61257) matched a 16-entry trail ring at 0x6B1C3148 {x, height, z, angle}; the code writing that
+  ring (0x54DAD0, read out of the decrypted exe in the dump with capstone) takes it from
+  x [0x6B1BEE80], z [0x6B1BEE84] (ring stores -z), height [0x6B1BEE88], angle u16 [0x6B1BFE52],
+  or in a vehicle ([0x6B1C5C48] != 0) entity [0xC76644] of the table at 0x6B1C26C0 (0x28 bytes,
+  x, height, -z, angle at +0x16). These are absolute data addresses in the game code (the
+  0x6Bxxxxxx block is static, not heap). The port reads them out of 0x54DAD0's instructions after
+  checking the opcodes, so another build logs "not known" and sends nothing.
+  - World units: x -131072..131072 east, z -98304..98304 south (32 x 24 segments of 8192), the
+    angle 4096 a turn, 0 north, clockwise (checked: a walk to the south-east read 1536). The
+    snapshot gets "wmap":{"p":[x + 131072, z + 98304, deg]}.
+- CompanionView: the Map tab (and Auto on the world map) draws it: a close-up 7 segments across
+  that follows the party, or (tap) the whole world, remembered (prefs wm_whole). Marker, facing
+  cone and pulse as on fields; the place name top right.
+- Thor (Remastered): the map drew from main.zzz; the marker sat on the Centra coast where the top
+  screen showed the party; walking moved it, and the cone pointed the way the map scrolled; a tap
+  showed the whole world with the party in Centra. Not tested on the Thor: the 2013 edition (its
+  world.fs was decoded on the PC: same picture) and vehicles (the code path is the game's own).
+
 ## 2026-12-14: 0.4.22 -- mod cache size limit, clear when the game closes (#34, FF7Recomp #75 parity)
 - src/mods/mods.cpp: FF7Recomp's #75 code as is. <files>/modcache.txt "limit_mb=N" (launcher, at
   Play); the game counts the profile's cache folders at start (background thread) and each file
@@ -749,7 +782,8 @@ repository.
   launcher logged "mod cache cleared after the game (300 KB)". The Thor's mods unpack nothing while
   playing (SkipIntro is hext only), so eviction itself is covered by the PC tests.
 - #34's other request, the world map on the bottom screen: WorldMap.java is FF7's (wm0.map) and
-  never used by FF8; FF8 needs its own from wmx.obj plus the world module's party position. Open.
+  never used by FF8; FF8 needs its own from wmx.obj plus the world module's party position. Done
+  in 0.4.23.
 
 ## 2026-12-14: 0.4.21 -- live area map on the bottom screen (FF7/FF8/FF9 parity, from PSXRecomp)
 - src/ffnx_port/fieldmap_ff8.cpp: when *current_field_id changes (the companion snapshot, game

@@ -67,6 +67,7 @@ public class CompanionView extends View {
     private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint emoji = new Paint(Paint.ANTI_ALIAS_FLAG);
     private volatile android.graphics.Bitmap worldMap;   // WorldMap: drawn from the game files
+    private volatile android.graphics.Bitmap worldMap8;  // WorldMap8: FF8's, the same way
     private final Paint mapPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
     private volatile android.graphics.Bitmap[] portraits;   // Portraits: from the game files
     private final RectF r = new RectF();
@@ -195,6 +196,7 @@ public class CompanionView extends View {
         prefs = c.getSharedPreferences("companion", Context.MODE_PRIVATE);
         tab = Math.max(0, Math.min(TABS8.length - 1, prefs.getInt("tab", 0)));
         wide = prefs.getBoolean("wide", false);
+        wmWhole = prefs.getBoolean("wm_whole", false);
         android.content.SharedPreferences lp = c.getSharedPreferences("launcher", Context.MODE_PRIVATE);
         missOn = lp.getBoolean("missables", true);   // Settings > Screen
         missTestSc = lp.getInt("miss_test_sc", 0);
@@ -205,6 +207,8 @@ public class CompanionView extends View {
             gameFont = GameFont.load(game);     // the game's own font (FF9Recomp 0.1.17 does the same)
             postInvalidate();
             worldMap = WorldMap.get(app.getFilesDir(), game);
+            postInvalidate();
+            worldMap8 = WorldMap8.get(app.getFilesDir(), game);
             postInvalidate();
         }, "world-map").start();
     }
@@ -431,6 +435,7 @@ public class CompanionView extends View {
             if (view != shownView) { shownView = view; }
             float in = 20 * u;
             RectF inner = new RectF(panelBox.left + in, panelBox.top + 12 * u, panelBox.right - in, panelBox.bottom - 12 * u);
+            wmBox.setEmpty();
             Missables.Stretch miss = missOn && ff8() && tab == 0 && !battle ? Missables.at(missTestSc > 0 ? missTestSc : state.optInt("sc")) : null;
             if (miss != null && prefs.getInt("miss_seen", 0) != miss.from) {   // a new stretch: open its list once
                 prefs.edit().putInt("miss_seen", miss.from).apply();
@@ -543,6 +548,7 @@ public class CompanionView extends View {
             final int[] v8 = { V_ENEMIES, V_JUNCTION, V_MAGIC, V_GF, V_ITEMS, V_CARDS, V_FIELD };
             if (tab > 0) return v8[Math.min(tab, v8.length - 1)];
             if ("battle".equals(mode)) return V_ENEMIES;
+            if ("world".equals(mode) && worldMap8 != null) return V_FIELD;   // the world map too (#34)
             return "field".equals(mode) && fmGeo != null && state.has("map") ? V_FIELD : V_JUNCTION;   // walking: the map
         }
         if (tab > 0) return tab;                       // TABS[i] is view i past Auto
@@ -1068,6 +1074,7 @@ public class CompanionView extends View {
     }
 
     private void drawFieldMap(Canvas c, RectF in, float u) {
+        if ("world".equals(state.optString("mode"))) { drawWorld8(c, in, u); return; }
         if (fmGeo == null) {
             label(c, "The map appears when the party is on a field", in.centerX(), in.top + 70 * u, 28 * u, DIM, Paint.Align.CENTER);
             return;
@@ -1240,6 +1247,130 @@ public class CompanionView extends View {
             x += 30 * u + measure(s, size) + 18 * u;
         }
         postInvalidateDelayed(33);   // the markers breathe and the player glides
+    }
+
+    // ---- FF8's world map (#34): WorldMap8's picture, the party live on it -----------------------
+    // The snapshot's "wmap":{"p":[x, z, deg]} is where the party is (x east, z south, world units
+    // as WorldMap8's; deg 0 = north, clockwise). Close up, the view follows the party; a tap
+    // shows the whole world (and back).
+    private final RectF wmBox = new RectF();
+    private boolean wmWhole;
+    private float wmCx = -1, wmCz, wmSpan, wmPx = -1, wmPz, wmDeg;
+    private long wmLastDraw;
+    private final android.graphics.Matrix wmMatrix = new android.graphics.Matrix();
+
+    private void drawWorld8(Canvas c, RectF in, float u) {
+        android.graphics.Bitmap map = worldMap8;
+        if (map == null) {
+            label(c, "The world map appears after the game files are found", in.centerX(), in.top + 70 * u, 28 * u, DIM, Paint.Align.CENTER);
+            return;
+        }
+        long now = System.nanoTime();
+        float dt = wmLastDraw == 0 ? 0.016f : Math.min(0.1f, (now - wmLastDraw) / 1e9f);
+        wmLastDraw = now;
+        float T = (now % 1_000_000_000_000L) / 1e9f;
+        RectF v = new RectF(in.left, in.top + 4 * u, in.right, in.bottom - 4 * u);
+        wmBox.set(v);
+        JSONObject wm = state.optJSONObject("wmap");
+        JSONArray p = wm != null ? wm.optJSONArray("p") : null;
+        boolean have = p != null && p.length() >= 2;
+        if (have) {
+            float tx = p.optInt(0), tz = p.optInt(1);
+            if (wmPx < 0 || Math.hypot(tx - wmPx, tz - wmPz) > 30000) { wmPx = tx; wmPz = tz; }   // a jump: no glide
+            float pk = Math.min(1, dt * 10);
+            wmPx += (tx - wmPx) * pk; wmPz += (tz - wmPz) * pk;
+            if (p.length() >= 3) wmDeg = p.optInt(2);
+        }
+        // the view: the whole world (its open-sea border trimmed), or 7 segments across round the party
+        final float W = WorldMap8.WORLD_W, H = WorldMap8.WORLD_H;
+        float span, cx, cz;
+        if (wmWhole || !have) {
+            span = Math.max(0.92f * W, 0.95f * H * v.width() / v.height());
+            cx = 0.5f * W; cz = 0.5f * H;
+        } else {
+            span = 7 * WorldMap8.SEG;
+            float spanZ = span * v.height() / v.width();
+            cx = Math.max(span / 2, Math.min(W - span / 2, wmPx));
+            cz = Math.max(spanZ / 2, Math.min(H - spanZ / 2, wmPz));
+        }
+        if (wmCx < 0) { wmCx = cx; wmCz = cz; wmSpan = span; }
+        float k = Math.min(1, dt * 5);
+        wmCx += (cx - wmCx) * k; wmCz += (cz - wmCz) * k; wmSpan += (span - wmSpan) * k;
+        float sc = v.width() / wmSpan;                       // screen pixels per world unit
+        float ox = v.centerX() - wmCx * sc, oz = v.centerY() - wmCz * sc;
+
+        fill.setShader(null);
+        fill.setColor(0xFF1C3A6C);                          // the sea round the world's edge
+        c.drawRoundRect(v, 12 * u, 12 * u, fill);
+        c.save();
+        c.clipRect(v);
+        float bs = (float) WorldMap8.WORLD_W / map.getWidth();   // world units per bitmap pixel
+        wmMatrix.setScale(bs * sc, bs * sc);
+        wmMatrix.postTranslate(ox, oz);
+        c.drawBitmap(map, wmMatrix, mapPaint);
+        if (have) {
+            float X = ox + wmPx * sc, Y = oz + wmPz * sc;
+            double a = Math.toRadians(wmDeg);
+            float fx = (float) Math.sin(a), fz = (float) Math.cos(a);   // 0 = up, clockwise
+            boolean facing = p.length() >= 3;
+            android.graphics.Path path = new android.graphics.Path();
+            if (facing) {
+                float cone = 80 * u;
+                path.moveTo(X, Y);
+                for (int j = -10; j <= 10; j++) {
+                    double aa = a + Math.toRadians(j * 3.5);
+                    path.lineTo(X + (float) Math.sin(aa) * cone, Y - (float) Math.cos(aa) * cone);
+                }
+                path.close();
+                fill.setShader(new android.graphics.RadialGradient(X, Y, cone, 0x80FF5040, 0x00FF5040, android.graphics.Shader.TileMode.CLAMP));
+                c.drawPath(path, fill);
+                fill.setShader(null);
+            }
+            float ph = (T * 0.9f) % 1f;
+            stroke.setStyle(Paint.Style.STROKE);
+            stroke.setStrokeWidth(3 * u);
+            stroke.setColor(Color.argb((int) (255 * (1 - ph)), 0xFF, 0x50, 0x40));
+            c.drawCircle(X, Y, (14 + 30 * ph) * u, stroke);
+            fill.setColor(Color.WHITE);
+            c.drawCircle(X, Y, 12 * u, fill);
+            fill.setColor(0xFFE02828);
+            c.drawCircle(X, Y, 8.5f * u, fill);
+            if (facing) {
+                path.reset();
+                path.moveTo(X + fx * 22 * u, Y - fz * 22 * u);
+                path.lineTo(X - fz * 7 * u + fx * 9 * u, Y - fx * 7 * u - fz * 9 * u);
+                path.lineTo(X + fz * 7 * u + fx * 9 * u, Y + fx * 7 * u - fz * 9 * u);
+                path.close();
+                fill.setColor(Color.WHITE);
+                c.drawPath(path, fill);
+            }
+        }
+        c.restore();
+        stroke.setColor(0x80FFFFFF);
+        stroke.setStrokeWidth(2 * u);
+        c.drawRoundRect(v, 12 * u, 12 * u, stroke);
+        // the place, top right, and what a tap does, bottom left
+        String name = state.optString("loc", "");
+        if (!name.isEmpty()) {
+            float size = 26 * u, w = measure(name, size);
+            float bx = v.right - w - 30 * u, by = v.top + 6 * u;
+            fill.setColor(0xC8140803);
+            c.drawRoundRect(new RectF(bx - 14 * u, by, v.right - 6 * u, by + size + 18 * u), 12 * u, 12 * u, fill);
+            label(c, name, bx, by + size + 4 * u, size, 0xFFFFE3A0, Paint.Align.LEFT);
+        }
+        String hint = !have ? "World map" : wmWhole ? "You  ·  tap for a close-up" : "You  ·  tap for the whole world";
+        float size = 22 * u, lx = v.left + 10 * u, ly = v.bottom - 12 * u;
+        float lw = 12 * u + (have ? 30 * u : 0) + measure(hint, size) + 18 * u;
+        fill.setColor(0xB0140803);
+        c.drawRoundRect(new RectF(lx, ly - 34 * u, lx + lw, ly + 6 * u), 10 * u, 10 * u, fill);
+        float x = lx + 12 * u;
+        if (have) {
+            fill.setColor(0xFFE02828);
+            c.drawCircle(x + 9 * u, ly - 14 * u, 8 * u, fill);
+            x += 26 * u;
+        }
+        label(c, hint, x, ly - 6 * u, size, LIGHT, Paint.Align.LEFT);
+        postInvalidateDelayed(33);   // the marker breathes and glides
     }
 
     /** The world map with where the party and its vehicles are (from the savemap when the party
@@ -2256,7 +2387,11 @@ public class CompanionView extends View {
             }
             if (dragging) {
                 dragging = false;
-                if (!dragMoved && missBox.contains(x, y)) {   // the missables strip: open or close its list
+                if (!dragMoved && wmBox.contains(x, y)) {     // the world map: close up or the whole world
+                    Haptics.tap(CompanionView.this, android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+                    wmWhole = !wmWhole;
+                    prefs.edit().putBoolean("wm_whole", wmWhole).apply();
+                } else if (!dragMoved && missBox.contains(x, y)) {   // the missables strip: open or close its list
                     Haptics.tap(CompanionView.this, android.view.HapticFeedbackConstants.VIRTUAL_KEY);
                     missOpen = !missOpen;
                 } else if (!dragMoved) {
