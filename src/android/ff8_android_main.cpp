@@ -431,6 +431,16 @@ Java_com_ff8recomp_CompanionView_nativeState(JNIEnv *env, jclass) {
     return env->NewStringUTF(buf);
 }
 
+// the Map tab's shapes for the field the party is in (src/ffnx_port/fieldmap_ff8.cpp), fetched
+// when the snapshot's map revision changes
+std::string ff8_fieldmap_geometry() __attribute__((weak));
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_ff8recomp_CompanionView_nativeMap(JNIEnv *env, jclass) {
+    const std::string g = ff8_fieldmap_geometry ? ff8_fieldmap_geometry() : std::string("{}");
+    return env->NewStringUTF(g.c_str());
+}
+
 extern "C" JNIEXPORT void JNICALL
 Java_com_ff8recomp_CompanionView_nativeCommand(JNIEnv *, jclass, jint cmd) {
     if (ff7_companion_command) ff7_companion_command(cmd);

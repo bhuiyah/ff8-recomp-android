@@ -99,13 +99,15 @@ public class CompanionView extends View {
     // ---- tabs ---------------------------------------------------------------------------------
     private static final String[] TABS = { "Auto", "Materia", "Map", "Items", "Key items", "Extras" };
     /** FF8's tabs (companion_ff8.cpp's snapshot, "game":"ff8"): as many as FF7's, so the layout is shared. */
-    private static final String[] TABS8 = { "Auto", "Junction", "Magic", "GF", "Items", "Cards" };
+    private static final String[] TABS8 = { "Auto", "Junction", "Magic", "GF", "Items", "Cards", "Map" };
     private static final int V_ENEMIES = 0, V_MATERIA = 1, V_MAP = 2, V_ITEMS = 3, V_KEYS = 4, V_EXTRAS = 5;
     private static final int V_JUNCTION = 6, V_MAGIC = 7, V_GF = 8, V_CARDS = 9;
     /** Missable warnings (Missables.java, as FF9Recomp 1.0): a gold strip on FF8's Auto tab while the story
      *  is in a stretch with things that can't be done later; a tap opens its list (V_MISS). It opens by
      *  itself once per stretch. Settings > Screen > Missable warnings turns it off. */
     private static final int V_MISS = 10;
+    /** FF8's area map (fieldmap_ff8.cpp): the field the party is in, from the game's own files. */
+    private static final int V_FIELD = 11;
     private boolean missOpen, missOn = true;
     private int missTestSc;   // test only (TestControl SET miss_test_sc): this story value instead of the game's
     private final RectF missBox = new RectF();
@@ -113,11 +115,11 @@ public class CompanionView extends View {
     private String[] tabs() { return ff8() ? TABS8 : TABS; }
     private int tab;                                   // 0 Auto, else the view (V_MATERIA..V_EXTRAS)
     private boolean wide;                              // the party column hidden («)
-    private final RectF[] tabBoxes = new RectF[TABS.length + 1];
+    private final RectF[] tabBoxes = new RectF[Math.max(TABS.length, TABS8.length) + 1];
     private int pressedTab = -1;
     private final RectF panelBox = new RectF();
-    private final float[] scroll = new float[11];
-    private final float[] contentH = new float[11];
+    private final float[] scroll = new float[12];
+    private final float[] contentH = new float[12];
     private int shownView = V_ITEMS;
     private float dragY0, dragScroll0;
     private boolean dragging, dragMoved;
@@ -170,6 +172,7 @@ public class CompanionView extends View {
     private final Runnable poll = new Runnable() {
         @Override public void run() {
             try { state = new JSONObject(nativeState()); } catch (JSONException e) { state = new JSONObject(); }
+            fieldMapPoll();
             updateDim(state.optInt("cine") == 1);
             if (guide == null && android.os.SystemClock.uptimeMillis() - guideCheckedAt > 2000) refreshGuide();
             String gs = GuideInstaller.status;
@@ -190,7 +193,7 @@ public class CompanionView extends View {
         refreshGuide();
         for (int i = 0; i < tabBoxes.length; i++) tabBoxes[i] = new RectF();
         prefs = c.getSharedPreferences("companion", Context.MODE_PRIVATE);
-        tab = Math.max(0, Math.min(TABS.length - 1, prefs.getInt("tab", 0)));
+        tab = Math.max(0, Math.min(TABS8.length - 1, prefs.getInt("tab", 0)));
         wide = prefs.getBoolean("wide", false);
         android.content.SharedPreferences lp = c.getSharedPreferences("launcher", Context.MODE_PRIVATE);
         missOn = lp.getBoolean("missables", true);   // Settings > Screen
@@ -455,6 +458,7 @@ public class CompanionView extends View {
             case V_ENEMIES: end = drawEnemies(c, inner, y0, u); break;
             case V_MATERIA: end = drawMateria(c, inner, y0, u); break;
             case V_MAP: drawMap(c, inner, u); end = y0 + inner.height(); scroll[view] = 0; break;
+            case V_FIELD: drawFieldMap(c, inner, u); end = y0 + inner.height(); scroll[view] = 0; break;
             case V_KEYS: end = drawList(c, inner, y0, u, state.optJSONArray("keys"), false); break;
             case V_EXTRAS: end = drawExtras(c, inner, y0, u); break;
             case V_JUNCTION: end = drawJunction(c, inner, y0, u); break;
@@ -536,9 +540,10 @@ public class CompanionView extends View {
 
     private int resolveView(String mode) {
         if (ff8()) {
-            final int[] v8 = { V_ENEMIES, V_JUNCTION, V_MAGIC, V_GF, V_ITEMS, V_CARDS };
-            if (tab > 0) return v8[tab];
-            return "battle".equals(mode) ? V_ENEMIES : V_JUNCTION;
+            final int[] v8 = { V_ENEMIES, V_JUNCTION, V_MAGIC, V_GF, V_ITEMS, V_CARDS, V_FIELD };
+            if (tab > 0) return v8[Math.min(tab, v8.length - 1)];
+            if ("battle".equals(mode)) return V_ENEMIES;
+            return "field".equals(mode) && fmGeo != null && state.has("map") ? V_FIELD : V_JUNCTION;   // walking: the map
         }
         if (tab > 0) return tab;                       // TABS[i] is view i past Auto
         if ("battle".equals(mode)) return V_ENEMIES;
@@ -983,6 +988,258 @@ public class CompanionView extends View {
             c.drawRect(x, ry + rowH - 2 * u, x + cw, ry + rowH, fill);
         }
         return y + rows * rowH + 10 * u;
+    }
+
+    // ---- FF8's area map (Map tab; Auto while walking) -----------------------------------------
+    // The shapes of the field the party is in come from nativeMap() when the snapshot's map
+    // revision changes (src/ffnx_port/fieldmap_ff8.cpp): [kind, 0, coords..., label?] with kind
+    // 0 floor triangle, 9 wall edge, 8 exit line (label: where it leads). The snapshot's "map"
+    // has the player p:[x, z, degrees] and pts:[[kind, x, z]] (6 draw point, 7 save point).
+    // Map units: +x right, +z up (the field camera's view, turned flat).
+    private static native String nativeMap();
+    private int fmRev = -1;
+    private JSONObject fmGeo;
+    private final android.graphics.Path fmFloor = new android.graphics.Path(), fmScreen = new android.graphics.Path();
+    private float[] fmWalls = new float[0], fmWallsScr = new float[0];
+    private final List<float[]> fmExits = new ArrayList<>();
+    private final List<String> fmExitLabels = new ArrayList<>();
+    private String fmName = "";
+    private float fmMinX, fmMaxX, fmMinZ, fmMaxZ, fmFx0, fmFx1, fmFz0, fmFz1;   // the field's bounds; the eased framing
+    private boolean fmFramed, fmHavePlayer;
+    private float fmPx, fmPz, fmTx, fmTz, fmDeg;          // the player, shown (eased) and reported
+    private long fmRoomAt, fmLastDraw, fmLastTrail;
+    private final float[] fmTrail = new float[2 * 40];
+    private int fmTrailN, fmTrailHead;
+    private final android.graphics.Matrix fmMatrix = new android.graphics.Matrix();
+
+    private void fieldMapPoll() {
+        JSONObject m = state.optJSONObject("map");
+        if (m == null) return;
+        int rev = m.optInt("rev", -1);
+        if (rev != fmRev) {
+            fmRev = rev;
+            try { loadFieldMap(new JSONObject(nativeMap())); } catch (Throwable e) { fmGeo = null; }
+        }
+        JSONArray p = m.optJSONArray("p");
+        if (p != null && p.length() >= 3) {
+            fmTx = p.optInt(0); fmTz = p.optInt(1); fmDeg = p.optInt(2);
+            if (!fmHavePlayer) { fmPx = fmTx; fmPz = fmTz; }
+            fmHavePlayer = true;
+        } else fmHavePlayer = false;
+    }
+
+    private void loadFieldMap(JSONObject g) {
+        JSONArray s = g.optJSONArray("s");
+        if (s == null || s.length() == 0) { fmGeo = null; return; }
+        fmFloor.reset();
+        fmExits.clear(); fmExitLabels.clear();
+        List<Float> walls = new ArrayList<>();
+        float ax = 1e9f, bx = -1e9f, az = 1e9f, bz = -1e9f;
+        for (int i = 0; i < s.length(); i++) {
+            JSONArray e = s.optJSONArray(i);
+            if (e == null) continue;
+            int kind = e.optInt(0);
+            if (kind == 0 && e.length() >= 8) {
+                for (int k = 0; k < 3; k++) {
+                    float x = e.optInt(2 + 2 * k), z = e.optInt(3 + 2 * k);
+                    if (k == 0) fmFloor.moveTo(x, -z); else fmFloor.lineTo(x, -z);
+                    ax = Math.min(ax, x); bx = Math.max(bx, x); az = Math.min(az, z); bz = Math.max(bz, z);
+                }
+                fmFloor.close();
+            } else if (kind == 9 && e.length() >= 6) {
+                for (int k = 2; k < 6; k++) walls.add((float) e.optInt(k));
+            } else if (kind == 8 && e.length() >= 6) {
+                fmExits.add(new float[] { e.optInt(2), e.optInt(3), e.optInt(4), e.optInt(5) });
+                fmExitLabels.add(e.length() > 6 ? e.optString(6) : "");
+            }
+        }
+        if (ax > bx) { fmGeo = null; return; }
+        fmWalls = new float[walls.size()];
+        for (int i = 0; i < fmWalls.length; i++) fmWalls[i] = walls.get(i);
+        fmWallsScr = new float[fmWalls.length];
+        float pad = Math.max(bx - ax, bz - az) * 0.08f + 80;
+        fmMinX = ax - pad; fmMaxX = bx + pad; fmMinZ = az - pad; fmMaxZ = bz + pad;
+        if (!fmFramed) { fmFx0 = fmMinX; fmFx1 = fmMaxX; fmFz0 = fmMinZ; fmFz1 = fmMaxZ; fmFramed = true; }
+        fmGeo = g;
+        fmName = g.optString("name", "");
+        fmRoomAt = System.nanoTime();
+        fmTrailN = 0;
+        fmHavePlayer = false;
+    }
+
+    private void drawFieldMap(Canvas c, RectF in, float u) {
+        if (fmGeo == null) {
+            label(c, "The map appears when the party is on a field", in.centerX(), in.top + 70 * u, 28 * u, DIM, Paint.Align.CENTER);
+            return;
+        }
+        long now = System.nanoTime();
+        float dt = fmLastDraw == 0 ? 0.016f : Math.min(0.1f, (now - fmLastDraw) / 1e9f);
+        fmLastDraw = now;
+        float T = (now % 1_000_000_000_000L) / 1e9f;
+        // ease the framing between fields, and the player between snapshots
+        float k = Math.min(1, dt * 4);
+        fmFx0 += (fmMinX - fmFx0) * k; fmFx1 += (fmMaxX - fmFx1) * k; fmFz0 += (fmMinZ - fmFz0) * k; fmFz1 += (fmMaxZ - fmFz1) * k;
+        float pk = Math.min(1, dt * 10);
+        fmPx += (fmTx - fmPx) * pk; fmPz += (fmTz - fmPz) * pk;
+        RectF v = new RectF(in.left, in.top + 4 * u, in.right, in.bottom - 4 * u);
+        float sc = Math.min(v.width() / (fmFx1 - fmFx0), v.height() / (fmFz1 - fmFz0));
+        final float ox = v.centerX() - (fmFx0 + fmFx1) / 2 * sc, oz = v.centerY() + (fmFz0 + fmFz1) / 2 * sc;
+        float fade = Math.min(1, (now - fmRoomAt) / 4e8f);
+
+        fill.setShader(null);
+        fill.setColor(0x9C120804);                     // a dark backdrop, so the floor reads on the window
+        c.drawRoundRect(v, 12 * u, 12 * u, fill);
+        c.save();
+        c.clipRect(v);
+        // floor: one path, so the triangles' shared edges leave no seams
+        fmMatrix.setScale(sc, sc);
+        fmMatrix.postTranslate(ox, oz);
+        fmFloor.transform(fmMatrix, fmScreen);
+        fill.setShader(null);
+        fill.setColor(Color.argb((int) (235 * fade), 0x7A, 0x46, 0x1E));
+        c.drawPath(fmScreen, fill);
+        // walls: the walkmesh's outer edges
+        for (int i = 0; i + 1 < fmWalls.length; i += 2) { fmWallsScr[i] = ox + fmWalls[i] * sc; fmWallsScr[i + 1] = oz - fmWalls[i + 1] * sc; }
+        stroke.setStyle(Paint.Style.STROKE);
+        stroke.setStrokeCap(Paint.Cap.ROUND);
+        stroke.setStrokeWidth(3 * u);
+        stroke.setColor(Color.argb((int) (230 * fade), 0xFF, 0xD9, 0xA8));
+        c.drawLines(fmWallsScr, stroke);
+        // exits: breathing cyan gates, labelled with where they lead
+        float br = 0.6f + 0.4f * (float) Math.sin(T * 2.5);
+        for (int i = 0; i < fmExits.size(); i++) {
+            float[] e = fmExits.get(i);
+            float x1 = ox + e[0] * sc, y1 = oz - e[1] * sc, x2 = ox + e[2] * sc, y2 = oz - e[3] * sc;
+            stroke.setStrokeWidth(14 * u);
+            stroke.setColor(Color.argb((int) (90 * br * fade), 0x60, 0xE0, 0xFF));
+            c.drawLine(x1, y1, x2, y2, stroke);
+            stroke.setStrokeWidth(5 * u);
+            stroke.setColor(Color.argb((int) (255 * fade), 0x80, 0xEC, 0xFF));
+            c.drawLine(x1, y1, x2, y2, stroke);
+        }
+        // the labels after the gates, so no gate covers one; kept inside the panel
+        for (int i = 0; i < fmExits.size(); i++) {
+            String lab = fmExitLabels.get(i);
+            if (lab.isEmpty()) continue;
+            float[] e = fmExits.get(i);
+            float mx = ox + (e[0] + e[2]) / 2 * sc, my = oz - (e[1] + e[3]) / 2 * sc;
+            String s = "→ " + lab;
+            float size = 24 * u, w = measure(s, size);
+            float lx = Math.max(v.left + 6 * u, Math.min(v.right - w - 6 * u, mx - w / 2));
+            float ly = my < v.centerY() ? my + 34 * u : my - 16 * u;   // inward, away from the edge
+            ly = Math.max(v.top + 28 * u, Math.min(v.bottom - 8 * u, ly));
+            fill.setColor(Color.argb((int) (170 * fade), 0x10, 0x08, 0x04));
+            c.drawRoundRect(new RectF(lx - 8 * u, ly - 26 * u, lx + w + 8 * u, ly + 8 * u), 9 * u, 9 * u, fill);
+            label(c, s, lx, ly, size, Color.argb((int) (255 * fade), 0xB0, 0xF2, 0xFF), Paint.Align.LEFT);
+        }
+        // draw points (pink diamonds) and save points (blue rings)
+        JSONObject m = state.optJSONObject("map");
+        JSONArray pts = m != null ? m.optJSONArray("pts") : null;
+        boolean anyDraw = false, anySave = false;
+        for (int i = 0; pts != null && i < pts.length(); i++) {
+            JSONArray q = pts.optJSONArray(i);
+            if (q == null) continue;
+            int kind = q.optInt(0);
+            float X = ox + q.optInt(1) * sc, Y = oz - q.optInt(2) * sc;
+            float ph = (T * 0.8f + i * 0.31f) % 1f;
+            if (kind == 6) {
+                anyDraw = true;
+                fill.setColor(Color.argb((int) (120 * (1 - ph)), 0xE8, 0x70, 0xFF));
+                c.drawCircle(X, Y, (12 + 20 * ph) * u, fill);
+                android.graphics.Path d = new android.graphics.Path();
+                d.moveTo(X, Y - 15 * u); d.lineTo(X + 11 * u, Y); d.lineTo(X, Y + 15 * u); d.lineTo(X - 11 * u, Y); d.close();
+                fill.setColor(0xFFF0A0FF);
+                c.drawPath(d, fill);
+            } else if (kind == 7) {
+                anySave = true;
+                fill.setColor(Color.argb((int) (120 * (1 - ph)), 0x50, 0xA8, 0xFF));
+                c.drawCircle(X, Y, (14 + 20 * ph) * u, fill);
+                stroke.setStrokeWidth(4 * u);
+                stroke.setColor(0xFF9CD0FF);
+                c.drawCircle(X, Y, 12 * u, stroke);
+                fill.setColor(0xFFE8F4FF);
+                c.drawCircle(X, Y, 5 * u, fill);
+            }
+        }
+        // the player: trail, facing cone, pulsing ring
+        if (fmHavePlayer) {
+            if (now - fmLastTrail > 250_000_000L) {
+                fmLastTrail = now;
+                int last = (fmTrailHead + fmTrailN - 1) % 40;
+                if (fmTrailN == 0 || Math.hypot(fmTrail[2 * last] - fmPx, fmTrail[2 * last + 1] - fmPz) > 40) {
+                    int at = (fmTrailHead + fmTrailN) % 40;
+                    fmTrail[2 * at] = fmPx; fmTrail[2 * at + 1] = fmPz;
+                    if (fmTrailN < 40) fmTrailN++; else fmTrailHead = (fmTrailHead + 1) % 40;
+                }
+            }
+            for (int i = 0; i < fmTrailN; i++) {
+                int at = (fmTrailHead + i) % 40;
+                fill.setColor(Color.argb((int) (40 + 150f * i / Math.max(1, fmTrailN)), 0xFF, 0x60, 0x50));
+                c.drawCircle(ox + fmTrail[2 * at] * sc, oz - fmTrail[2 * at + 1] * sc, 4 * u, fill);
+            }
+            float X = ox + fmPx * sc, Y = oz - fmPz * sc;
+            double a = Math.toRadians(fmDeg);
+            float fx = (float) Math.sin(a), fz = (float) Math.cos(a);   // 0 = up, clockwise
+            float cone = 90 * u;
+            android.graphics.Path path = new android.graphics.Path();
+            path.moveTo(X, Y);
+            for (int j = -10; j <= 10; j++) {
+                double aa = a + Math.toRadians(j * 3.5);
+                path.lineTo(X + (float) Math.sin(aa) * cone, Y - (float) Math.cos(aa) * cone);
+            }
+            path.close();
+            fill.setShader(new android.graphics.RadialGradient(X, Y, cone, 0x80FF5040, 0x00FF5040, android.graphics.Shader.TileMode.CLAMP));
+            c.drawPath(path, fill);
+            fill.setShader(null);
+            float ph = (T * 0.9f) % 1f;
+            stroke.setStrokeWidth(3 * u);
+            stroke.setColor(Color.argb((int) (255 * (1 - ph)), 0xFF, 0x50, 0x40));
+            c.drawCircle(X, Y, (14 + 30 * ph) * u, stroke);
+            fill.setColor(Color.WHITE);
+            c.drawCircle(X, Y, 12 * u, fill);
+            fill.setColor(0xFFE02828);
+            c.drawCircle(X, Y, 8.5f * u, fill);
+            path.reset();
+            path.moveTo(X + fx * 22 * u, Y - fz * 22 * u);
+            path.lineTo(X - fz * 7 * u + fx * 9 * u, Y - fx * 7 * u - fz * 9 * u);
+            path.lineTo(X + fz * 7 * u + fx * 9 * u, Y + fx * 7 * u - fz * 9 * u);
+            path.close();
+            fill.setColor(Color.WHITE);
+            c.drawPath(path, fill);
+        }
+        c.restore();
+        stroke.setStyle(Paint.Style.STROKE);
+        // the place banner: slides in on a new field, then settles small in the corner
+        String name = fmName.isEmpty() ? state.optString("loc", "") : fmName;
+        if (!name.isEmpty()) {
+            float age = (now - fmRoomAt) / 1e9f;
+            float big = age < 2.2f ? 1 : Math.max(0, 1 - (age - 2.2f) / 0.5f), slide = Math.min(1, age / 0.35f);
+            float size = (26 + 14 * big) * u, w = measure(name, size);
+            float bx = v.right - w - 30 * u, by = v.top + 6 * u - (1 - slide) * 30 * u;
+            fill.setColor(Color.argb((int) (200 * slide), 0x14, 0x08, 0x03));
+            c.drawRoundRect(new RectF(bx - 14 * u, by, v.right - 6 * u, by + size + 18 * u), 12 * u, 12 * u, fill);
+            label(c, name, bx, by + size + 4 * u, size, Color.argb((int) (255 * slide), 0xFF, 0xE3, 0xA0), Paint.Align.LEFT);
+        }
+        // the legend, bottom left
+        List<String> legend = new ArrayList<>();
+        legend.add("You");
+        if (!fmExits.isEmpty()) legend.add("Exit");
+        if (anyDraw) legend.add("Draw point");
+        if (anySave) legend.add("Save point");
+        float lx = v.left + 10 * u, ly = v.bottom - 12 * u, size = 22 * u;
+        float lw = 12 * u;
+        for (String s : legend) lw += 30 * u + measure(s, size) + 18 * u;
+        fill.setColor(0xB0140803);
+        c.drawRoundRect(new RectF(lx, ly - 34 * u, lx + lw, ly + 6 * u), 10 * u, 10 * u, fill);
+        float x = lx + 12 * u, cy = ly - 14 * u;
+        for (String s : legend) {
+            int col = s.equals("You") ? 0xFFE02828 : s.equals("Exit") ? 0xFF80ECFF : s.equals("Draw point") ? 0xFFF0A0FF : 0xFF9CD0FF;
+            fill.setColor(col);
+            c.drawCircle(x + 9 * u, cy, 8 * u, fill);
+            label(c, s, x + 26 * u, ly - 6 * u, size, LIGHT, Paint.Align.LEFT);
+            x += 30 * u + measure(s, size) + 18 * u;
+        }
+        postInvalidateDelayed(33);   // the markers breathe and the player glides
     }
 
     /** The world map with where the party and its vehicles are (from the savemap when the party
@@ -2033,7 +2290,7 @@ public class CompanionView extends View {
 
     private void selectTab(int t) {
         Haptics.tap(CompanionView.this, android.view.HapticFeedbackConstants.VIRTUAL_KEY);
-        if (t == TABS.length) wide = !wide;          // « / »: the party column
+        if (t == tabs().length) wide = !wide;        // « / »: the party column
         else if (t == 0 && tab == 0 && bmMore && battleNow) bmMore = false;   // Auto again: back to the battle on its own
         else tab = t;
         prefs.edit().putInt("tab", tab).putBoolean("wide", wide).apply();

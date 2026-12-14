@@ -90,6 +90,7 @@ add_library(ffnx STATIC ${FFNX_SOURCES}
   "${FF7_ROOT}/src/ffnx_port/companion.cpp"
   "${FF7_ROOT}/src/ffnx_port/companion_ff8.cpp"
   "${FF7_ROOT}/src/ffnx_port/battle_menu_ff8.cpp"
+  "${FF7_ROOT}/src/ffnx_port/fieldmap_ff8.cpp"
   "${FF7_ROOT}/src/ffnx_port/demaster.cpp"
   "${FF7_ROOT}/src/ffnx_port/companion_render.cpp"
   "${FF7_ROOT}/src/ffnx_port/boosters.cpp"

@@ -34,6 +34,9 @@ bottom screen is the companion.
 | ![The launcher's Game files page](docs/images/launcher-game-files.jpg) | ![The launcher's Settings page: frame rate and performance](docs/images/launcher-settings.jpg) |
 | **Game files**: import, rebuild, or repair from Steam | **Settings**: frame rate, performance, display and language |
 
+<p align="center"><img src="docs/images/0.4.21/area-map-tomb.jpg" width="520" alt="The bottom screen's Map tab in the Tomb of the Unknown King: the walkable floor, an exit, a draw point, a save point and the party's marker"><br>
+<b>Area map</b> (bottom screen, Map tab; Auto shows it while you walk): drawn from your own copy's field files each time you enter a field: where you can walk, the exits (named where they lead to a differently named place), draw points and save points, and where you are and which way you face</p>
+
 <p align="center"><img src="docs/images/crt-filter.jpg" alt="The CRT filter on the Balamb Garden hall: scanlines and a phosphor mask over the game"><br>
 <b>CRT filter</b> (Settings, Display) in four styles: Classic (light scanlines and a stripe mask), Curved TV, Sharp monitor and Soft TV (beams on 240 lines, a shadow mask or aperture grille, after Timothy Lottes' public-domain CRT shader); shown here at full size so the lines show</p>
 

@@ -735,6 +735,38 @@ repository.
   battle_menu_full on, the battle opened in the full view (header, tabs, enemy, party, deck, Close).
   Not tested: the Limit button beside Attack (no Limit was ready).
 
+## 2026-12-14: 0.4.21 -- live area map on the bottom screen (FF7/FF8/FF9 parity, from PSXRecomp)
+- src/ffnx_port/fieldmap_ff8.cpp: when *current_field_id changes (the companion snapshot, game
+  thread), a worker thread reads that field from the player's own field archive (2013:
+  Data/lang-en/field.fs/.fi/.fl, nested per-field fs/fi/fl, LZS; Remastered: data\field.* in
+  main.zzz, LZ4 with 12 header bytes, jsm/msd named _en.jsm etc.). mapdata.fs's maplist names the ids.
+  - .id walkmesh: u32 n, n x 3 x {s16 x, y, z, pad}, n x 3 x s16 neighbours (0xFFFF = wall). x, y
+    ground, z height. Floor = kind 0 triangles, outer edges = kind 9.
+  - .inf (676 bytes): gateways at 100, 12 x 32 bytes: exit line {x,y,z} x 2, destination {x,y,z}, u16
+    field id (0x7FFF unused). Kind 8, labelled with the destination's SETPLACE name (areames.dc1),
+    only when it differs from this field's and once per name (all Balamb Garden fields are place 70).
+  - .ca: axis vectors; map right = camera x on the ground, up = the perpendicular towards (vz - vy).
+  - .jsm: entities in the order lines, doors, backgrounds, others. A word's opcode is word >> 24 when
+    non-zero (24-bit signed parameter), else word & 0xFFFF. Arguments are evaluated on a small
+    stack: PSHN_L (7) and CAL (1: 0 add, 1 sub, 2 mul, 3 div, 4 mod, 5 negate). Save points = line
+    entities with SAVEENABLE 0x12F / MENUSAVE 0x12E, at their SETLINE (0x39) midpoint; draw points =
+    other entities with DRAWPOINT 0x137, at their SET3 (0x1E) x, y. 2013 check over a third of the
+    fields: 18/18 save lines and 40/40 draw points resolve.
+  - The runtime field_state_others array is NOT in jsm order (6 entries in bghall_1, 31 jsm others).
+    Its setpc is the character id of a party member's entity (254 none): the player is
+    setpc == savemap party[0]. direction: 0 faces -y, 64 +x, 128 +y (Thor).
+- Feed (shared table with FF7 2.0.43 / FF9): geometry {rev,id,name,s:[[kind,0,...]]} through
+  CompanionView.nativeMap() when the snapshot's map.rev changes; live "map":{rev,id,p:[x,z,deg],
+  pts:[[6 draw | 7 save,x,z]]}. Save points are also kind 7 shapes.
+- CompanionView: FF8 tab "Map" (7th); Auto shows it on a field once a map is built. Floor as one
+  path, walls, breathing exit lines + labels, draw/save markers, the player with trail and facing
+  cone, place banner, legend.
+- Thor (Remastered): bghall_1 (382 triangles, 6 exits), gnview1 Tomb of the Unknown King (146, 1 exit,
+  1 save, 1 draw point); the marker follows walking up/left, the cone faces the way walked.
+- Privacy (from FF7): librashader.so carried ~190 copies of the build machine's user folder (Rust
+  panic locations) since 0.4.18. tools/build_librashader.sh remaps the paths now; the library is
+  FF7's rebuilt v0.12.1 with the same features. APK + kit.zip rescanned: only the public repo URL.
+
 ## 2026-12-13: 0.4.20 -- FF7Recomp 2.0.31, 2.0.33-2.0.40 parity; #32 faster touch commands
 - Android/data import (FF7 2.0.31): GameInstall.copiedIntoAppFolder() looks through files/ (and
   getExternalFilesDirs) for FF8_EN.exe + Data/lang-en (2013: the app folder is imported, importGame

@@ -261,6 +261,13 @@ void kv(std::string &j, const char *k, const std::string &v, bool comma = true) 
 
 }  // namespace
 
+// A place's name by its location id (fieldmap_ff8.cpp names exits with it).
+std::string ff8_area_name(unsigned id) {
+    const std::vector<std::string> &areas = area_names();
+    return id < areas.size() ? areas[id] : std::string();
+}
+std::string ff8_fieldmap_live(bool on_field);   // fieldmap_ff8.cpp: the Map tab's live part
+
 std::string ff8_companion_snapshot() {
     savemap_ff8 *sm = ff8_externals.savemap;
     if (!sm) return "{\"ready\":0}";
@@ -304,6 +311,7 @@ std::string ff8_companion_snapshot() {
         snprintf(b, sizeof b, "\"achseq\":%u,\"ach\":\"%s\",\"achpts\":%u,", seq, at, pts);
         j += b;
     }
+    j += ff8_fieldmap_live(mode == MODE_FIELD);   // the Map tab: where the party is on this field
 
     // the party: up to 3 members (0xFF ends the list)
     j += "\"party\":[";

@@ -1,0 +1,526 @@
+// fieldmap_ff8.cpp - FF8's live area map for the bottom screen (CompanionView's Map tab), as
+// PSXRecomp's RE2 map: generated from the game's own field files each time the party enters a
+// field, nothing per field and no game data shipped.
+//
+// When the field id changes (the game thread notices it in the companion snapshot), a worker
+// thread reads that field out of the player's own field archive (2013: Data/lang-en/field.fs;
+// Remastered: data\field.fs in main.zzz, LZ4) and turns it into shapes in world units:
+//   .id   walkmesh: u32 count, then triangles of 3 x {s16 x, y, z, pad}, then 3 x s16 neighbours
+//         per triangle (0xFFFF: a wall). x, y are the ground plane, z the height.
+//   .inf  676 bytes: 12 gateways of 32 bytes at 100 (exit line 2 x {s16 x, y, z}, destination
+//         {x, y, z}, u16 field id, 0x7FFF unused).
+//   .ca   the camera: axis vectors x, y, z (s16, 4096 = 1). The map is turned so that "up" is
+//         away from the camera, as the screen shows the field.
+//   .jsm  the field's scripts: line entities with SAVEENABLE / MENUSAVE are save points (their
+//         SETLINE midpoint), other entities with DRAWPOINT are draw points (live positions).
+//         A destination's own SETPLACE names an exit ("B-Garden - Library", areames.dc1).
+// Geometry is fetched by the view only when its revision changes (ff8_fieldmap_geometry, JNI);
+// the player's position and the draw points come with every snapshot (ff8_fieldmap_live).
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <condition_variable>
+#include <cstdio>
+#include <cstring>
+#include <map>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+#include <lz4.h>
+#include "common.h"
+#include "globals.h"
+#include "cfg.h"
+#include "ff8.h"
+#include "ff8/zzz_archive.h"
+#include "ff8/save_data.h"
+
+extern Zzz g_FF8ZzzArchiveMain;
+std::string ff8_area_name(unsigned id);   // companion_ff8.cpp: areames.dc1, as the save list names places
+
+namespace {
+
+// ---- the field archive (field.fl names, .fi {size, offset, compression}, .fs data) ----------
+
+struct Entry { uint32_t size = 0, off = 0, comp = 0; };
+using Index = std::map<std::string, Entry>;   // lower-case path -> entry
+
+std::vector<uint8_t> lzs(const uint8_t *src, size_t n, size_t out_len) {
+    std::vector<uint8_t> out; out.reserve(out_len);
+    uint8_t win[4096] = {}; unsigned wp = 0xFEE; size_t i = 0;
+    while (i < n && out.size() < out_len) {
+        const unsigned flags = src[i++];
+        for (int b = 0; b < 8 && i < n && out.size() < out_len; b++) {
+            if (flags & (1u << b)) { const uint8_t c = src[i++]; out.push_back(c); win[wp] = c; wp = (wp + 1) & 0xFFF; }
+            else {
+                if (i + 1 >= n) return out;
+                const unsigned off = src[i] | ((src[i + 1] & 0xF0) << 4), len = (src[i + 1] & 0x0F) + 3;
+                i += 2;
+                for (unsigned k = 0; k < len && out.size() < out_len; k++) {
+                    const uint8_t c = win[(off + k) & 0xFFF]; out.push_back(c); win[wp] = c; wp = (wp + 1) & 0xFFF;
+                }
+            }
+        }
+    }
+    return out;
+}
+
+Index parse_index(const std::vector<uint8_t> &fl, const std::vector<uint8_t> &fi) {
+    Index ix;
+    size_t line = 0, at = 0;
+    while (at < fl.size()) {
+        size_t e = at;
+        while (e < fl.size() && fl[e] != '\n') e++;
+        std::string l(fl.begin() + at, fl.begin() + e);
+        while (!l.empty() && (l.back() == '\r' || l.back() == ' ' || l.back() == 0)) l.pop_back();
+        for (char &c : l) c = (char)std::tolower((unsigned char)c);
+        if (!l.empty() && 12 * line + 12 <= fi.size()) {
+            Entry en;
+            memcpy(&en.size, &fi[12 * line], 4); memcpy(&en.off, &fi[12 * line + 4], 4); memcpy(&en.comp, &fi[12 * line + 8], 4);
+            ix[l] = en;
+            line++;
+        }
+        at = e + 1;
+    }
+    return ix;
+}
+
+// The entry whose path ends in suffix ("\bghall_1.id").
+const Entry *find(const Index &ix, const std::string &suffix) {
+    for (const auto &kv : ix)
+        if (kv.first.size() >= suffix.size() && kv.first.compare(kv.first.size() - suffix.size(), suffix.size(), suffix) == 0)
+            return &kv.second;
+    return nullptr;
+}
+
+// An entry's data (its first `need` bytes at least, all of it when need is 0). raw(off, n) reads
+// the archive's .fs.
+template <class Raw>
+std::vector<uint8_t> unpack(const Entry &e, Raw raw, size_t need = 0) {
+    const size_t want = need && need < e.size ? need : e.size;
+    if (e.comp == 0) return raw(e.off, want);
+    std::vector<uint8_t> hdr = raw(e.off, 4);
+    if (hdr.size() < 4) return {};
+    uint32_t clen; memcpy(&clen, hdr.data(), 4);
+    if (clen > (64u << 20)) return {};
+    std::vector<uint8_t> c = raw((uint64_t)e.off + 4, clen);
+    if (c.size() < clen) return {};
+    if (e.comp == 1) return lzs(c.data(), c.size(), want);
+    if (e.comp == 2 && clen > 8) {   // the Remastered's LZ4: 8 more header bytes, then a raw block
+        std::vector<uint8_t> out(want + 16);
+        const int got = LZ4_decompress_safe_partial((const char *)c.data() + 8, (char *)out.data(), (int)clen - 8, (int)want, (int)out.size());
+        if (got < (int)want) return {};
+        out.resize(want);
+        return out;
+    }
+    return {};
+}
+
+struct Archive {
+    std::FILE *f = nullptr;
+    uint64_t base = 0;   // where field.fs starts in that file (main.zzz)
+    Index top;
+    std::vector<std::string> maplist;
+    bool tried = false;
+
+    std::vector<uint8_t> raw(uint64_t off, size_t n) {
+        std::vector<uint8_t> out(n);
+        if (!f || fseeko(f, (off_t)(base + off), SEEK_SET) != 0) return {};
+        out.resize(std::fread(out.data(), 1, n, f));
+        return out;
+    }
+
+    static bool zzz_file(const char *name, std::vector<uint8_t> &out, uint64_t *pos = nullptr) {
+        Zzz::File *zf = g_FF8ZzzArchiveMain.openFile(name);
+        if (!zf) return false;
+        if (pos) *pos = zf->absolutePos();
+        else { out.resize(zf->size()); if (!out.empty() && zf->read(out.data(), (unsigned)out.size()) != (int)out.size()) out.clear(); }
+        Zzz::closeFile(zf);
+        return true;
+    }
+
+    static bool lang_file(const char *name, std::vector<uint8_t> &out) {
+        char path[1024]; snprintf(path, sizeof path, "%s/Data/lang-en/%s", basedir, name);
+        std::FILE *g = (std::fopen)(path, "rb");
+        if (!g) return false;
+        std::fseek(g, 0, SEEK_END); long n = std::ftell(g); std::fseek(g, 0, SEEK_SET);
+        out.resize(n > 0 ? (size_t)n : 0);
+        if (std::fread(out.data(), 1, out.size(), g) != out.size()) out.clear();
+        std::fclose(g);
+        return !out.empty();
+    }
+
+    bool open() {
+        if (tried) return f != nullptr;
+        tried = true;
+        std::vector<uint8_t> fl, fi;
+        if (ff8_remastered_edition) {
+            std::vector<uint8_t> none;
+            if (!zzz_file("data\\field.fl", fl) || !zzz_file("data\\field.fi", fi) || !zzz_file("data\\field.fs", none, &base)) return false;
+            f = (std::fopen)(g_FF8ZzzArchiveMain.fileName(), "rb");
+        } else {
+            if (!lang_file("field.fl", fl) || !lang_file("field.fi", fi)) return false;
+            char path[1024]; snprintf(path, sizeof path, "%s/Data/lang-en/field.fs", basedir);
+            f = (std::fopen)(path, "rb");
+        }
+        if (!f) return false;
+        top = parse_index(fl, fi);
+        // the field names by id: mapdata.fs's maplist
+        Index sub;
+        std::vector<uint8_t> sfs;
+        if (sub_archive("\\field\\mapdata", sub, sfs)) {
+            const Entry *ml = find(sub, "\\maplist");
+            if (ml) {
+                std::vector<uint8_t> t = unpack(*ml, [&](uint64_t o, size_t n) { return slice(sfs, o, n); });
+                std::string cur;
+                for (uint8_t c : t) {
+                    if (c == '\n') { maplist.push_back(cur); cur.clear(); }
+                    else if (c != '\r') cur += (char)std::tolower(c);
+                }
+                if (!cur.empty()) maplist.push_back(cur);
+            }
+        }
+        std::fprintf(stderr, "[fieldmap] field archive: %zu entries, %zu fields\n", top.size(), maplist.size());
+        return true;
+    }
+
+    static std::vector<uint8_t> slice(const std::vector<uint8_t> &v, uint64_t o, size_t n) {
+        if (o >= v.size()) return {};
+        return std::vector<uint8_t>(v.begin() + o, v.begin() + std::min<uint64_t>(v.size(), o + n));
+    }
+
+    // A field's own archive (mapdata\bg\bghall_1.fs/.fi/.fl): its index, and its .fs unpacked
+    // far enough to hold every entry wanted (the small ones come first; .mim and chara.one last).
+    bool sub_archive(const std::string &path_end, Index &ix, std::vector<uint8_t> &fs, const char *const *wanted = nullptr) {
+        const Entry *efs = find(top, path_end + ".fs"), *efi = find(top, path_end + ".fi"), *efl = find(top, path_end + ".fl");
+        if (!efs || !efi || !efl) return false;
+        auto rd = [&](uint64_t o, size_t n) { return raw(o, n); };
+        ix = parse_index(unpack(*efl, rd), unpack(*efi, rd));
+        size_t need = 0;
+        if (wanted) {
+            for (const char *const *w = wanted; *w; w++) {
+                const Entry *e = find(ix, *w);
+                if (e) need = std::max<size_t>(need, (size_t)e->off + e->size + (e->comp ? 4 : 0));
+            }
+            if (!need) return false;
+        }
+        fs = unpack(*efs, rd, need);
+        return !fs.empty();
+    }
+};
+
+// ---- jsm ----------------------------------------------------------------------------------
+
+struct Jsm {
+    unsigned doors = 0, lines = 0, bgs = 0, others = 0;
+    std::vector<std::vector<uint32_t>> ent;   // each entity's script words, in order (lines, doors, backgrounds, others)
+    bool parse(const std::vector<uint8_t> &j) {
+        if (j.size() < 8) return false;
+        doors = j[0]; lines = j[1]; bgs = j[2]; others = j[3];
+        uint16_t s1, sd; memcpy(&s1, &j[4], 2); memcpy(&sd, &j[6], 2);
+        if (s1 < 8 || sd < s1 || sd > j.size()) return false;
+        const unsigned ne = (s1 - 8) / 2, ns = (sd - s1) / 2;
+        auto script = [&](unsigned k) -> size_t {
+            if (k >= ns) return j.size();
+            uint16_t v; memcpy(&v, &j[s1 + 2 * k], 2);
+            return std::min<size_t>(j.size(), sd + (size_t)(v & 0x7FFF) * 4);
+        };
+        for (unsigned i = 0; i < ne; i++) {
+            uint16_t e; memcpy(&e, &j[8 + 2 * i], 2);
+            const unsigned cnt = e & 0x7F, lab = e >> 7;
+            const size_t a = script(lab), b = script(lab + cnt + 1);
+            std::vector<uint32_t> w;
+            for (size_t o = a; o + 4 <= b; o += 4) { uint32_t v; memcpy(&v, &j[o], 4); w.push_back(v); }
+            ent.push_back(std::move(w));
+        }
+        return true;
+    }
+    // opcode of a script word: short opcodes carry a 24-bit parameter in the low bits
+    static unsigned op(uint32_t w) { return (w >> 24) ? (w >> 24) : (w & 0xFFFF); }
+    static int param(uint32_t w) { int32_t p = (int32_t)(w << 8) >> 8; return p; }   // signed 24-bit
+    static bool has(const std::vector<uint32_t> &s, unsigned o) {
+        for (uint32_t w : s) if (op(w) == o) return true;
+        return false;
+    }
+    // The top n values on the script stack when the first `o` runs: PSHN_L pushes, CAL does the
+    // arithmetic (0 add, 1 sub, 2 mul, 3 div, 4 mod, 5 negate; "-3671" is PSHN_L 3671, CAL 5).
+    // Anything else, or a value read from memory, ends what is known.
+    static bool pushed_before(const std::vector<uint32_t> &s, unsigned o, int n, int *out) {
+        std::vector<int> st;
+        for (uint32_t w : s) {
+            const unsigned k = op(w);
+            if (k == o) {
+                if ((int)st.size() < n) return false;
+                for (int i = 0; i < n; i++) out[i] = st[st.size() - n + i];
+                return true;
+            }
+            if (k == 0x07) { st.push_back(param(w)); continue; }   // PSHN_L
+            if (k == 0x01) {                                       // CAL
+                const int c = param(w);
+                if (c == 5 && !st.empty()) { st.back() = -st.back(); continue; }
+                if (c >= 0 && c <= 4 && st.size() >= 2) {
+                    const int b = st.back(); st.pop_back();
+                    int &a = st.back();
+                    a = c == 0 ? a + b : c == 1 ? a - b : c == 2 ? a * b : c == 3 ? (b ? a / b : 0) : (b ? a % b : 0);
+                    continue;
+                }
+            }
+            st.clear();
+        }
+        return false;
+    }
+};
+constexpr unsigned OP_SET3 = 0x1E, OP_SETLINE = 0x39, OP_MENUSAVE = 0x12E, OP_SAVEENABLE = 0x12F, OP_SETPLACE = 0x133, OP_DRAWPOINT = 0x137;
+
+// ---- the map ------------------------------------------------------------------------------
+
+struct FieldMap {
+    int field = -1;
+    float rx = 1, ry = 0, fx = 0, fy = 1;   // world (x, y) -> map: right and "up" unit vectors
+    std::vector<std::pair<int, int>> draw;   // draw points, map units
+    std::vector<std::pair<int, int>> saves;  // save points, map units
+    std::string geo;                         // the shapes, JSON
+};
+
+std::mutex g_mx;
+std::condition_variable g_cv;
+int g_want = -1;                // the field the game is in
+FieldMap g_map;                 // the last one built
+std::atomic<unsigned> g_rev{0};
+std::map<int, std::string> g_places;   // field id -> its place name ("" none), as the exits name them
+
+Archive g_ar;
+
+std::string json_esc(const std::string &s) {
+    std::string o;
+    for (char c : s) { if (c == '"' || c == '\\') o += '\\'; if ((unsigned char)c >= 0x20) o += c; }
+    return o;
+}
+
+const char *jsm_suffix() {
+    if (!ff8_remastered_edition) return ".jsm";
+    static const char *const lang[] = { "_en.jsm", "_en.jsm", "_fr.jsm", "_de.jsm", "_es.jsm", "_it.jsm" };
+    return lang[game_language >= 1 && game_language <= 5 ? game_language : 1];
+}
+
+std::string dir_of(const std::string &name) { return "\\mapdata\\" + name.substr(0, 2) + "\\" + name; }
+
+// A field's place name, from its own SETPLACE (cached; worker thread).
+std::string place_of(int fid) {
+    auto it = g_places.find(fid);
+    if (it != g_places.end()) return it->second;
+    std::string out;
+    if (fid >= 0 && fid < (int)g_ar.maplist.size()) {
+        const std::string name = g_ar.maplist[fid];
+        const std::string js = "\\" + name + jsm_suffix();
+        const char *const wanted[] = { js.c_str(), nullptr };
+        Index ix; std::vector<uint8_t> fs;
+        if (name.size() > 2 && g_ar.sub_archive(dir_of(name), ix, fs, wanted)) {
+            const Entry *e = find(ix, js);
+            Jsm j;
+            if (e && j.parse(unpack(*e, [&](uint64_t o, size_t n) { return Archive::slice(fs, o, n); }))) {
+                int id = -1;
+                for (const auto &s : j.ent) { int v; if (Jsm::pushed_before(s, OP_SETPLACE, 1, &v)) id = v; }   // the last one
+                if (id >= 0) out = ff8_area_name((unsigned)id);
+            }
+        }
+    }
+    g_places[fid] = out;
+    return out;
+}
+
+bool build(int fid, FieldMap &m) {
+    if (!g_ar.open() || fid < 0 || fid >= (int)g_ar.maplist.size()) return false;
+    const std::string name = g_ar.maplist[fid];
+    if (name.size() < 3 || name.compare(0, 2, "wm") == 0) return false;
+    const std::string sid = "\\" + name + ".id", sinf = "\\" + name + ".inf", sca = "\\" + name + ".ca", sjs = "\\" + name + jsm_suffix();
+    const char *const wanted[] = { sid.c_str(), sinf.c_str(), sca.c_str(), sjs.c_str(), nullptr };
+    Index ix; std::vector<uint8_t> fs;
+    if (!g_ar.sub_archive(dir_of(name), ix, fs, wanted)) return false;
+    auto get = [&](const std::string &s) -> std::vector<uint8_t> {
+        const Entry *e = find(ix, s);
+        return e ? unpack(*e, [&](uint64_t o, size_t n) { return Archive::slice(fs, o, n); }) : std::vector<uint8_t>{};
+    };
+    const std::vector<uint8_t> id = get(sid), inf = get(sinf), ca = get(sca), js = get(sjs);
+    if (id.size() < 4) return false;
+    uint32_t ntri; memcpy(&ntri, id.data(), 4);
+    if (ntri == 0 || 4 + 30ull * ntri > id.size()) return false;
+
+    m = FieldMap{};
+    m.field = fid;
+    // the camera: map "right" is its x axis on the ground, "up" the way it looks
+    if (ca.size() >= 18) {
+        int16_t v[9]; memcpy(v, ca.data(), 18);
+        float ax = v[0], ay = v[1];
+        const float n = std::sqrt(ax * ax + ay * ay);
+        if (n > 400) {
+            m.rx = ax / n; m.ry = ay / n;
+            const float ux = v[6] - v[3], uy = v[7] - v[4];   // vz - vy on the ground: away from the camera
+            m.fx = -m.ry; m.fy = m.rx;
+            if (m.fx * ux + m.fy * uy < 0) { m.fx = -m.fx; m.fy = -m.fy; }
+        }
+    }
+    auto X = [&](int x, int y) { return (int)std::lround(x * m.rx + y * m.ry); };
+    auto Z = [&](int x, int y) { return (int)std::lround(x * m.fx + y * m.fy); };
+
+    std::string g;
+    g.reserve(32768);
+    char b[256];
+    const std::string place = place_of(fid);
+    snprintf(b, sizeof b, "{\"rev\":%u,\"id\":\"%s\",\"name\":\"%s\",\"s\":[", g_rev.load() + 1, json_esc(name).c_str(), json_esc(place).c_str());
+    g += b;
+    bool first = true;
+    auto vert = [&](unsigned t, unsigned k, int &x, int &y) {
+        int16_t v[2]; memcpy(v, &id[4 + 24 * t + 8 * k], 4); x = v[0]; y = v[1];
+    };
+    // floor: kind 0, one triangle each
+    for (unsigned t = 0; t < ntri; t++) {
+        int x0, y0, x1, y1, x2, y2;
+        vert(t, 0, x0, y0); vert(t, 1, x1, y1); vert(t, 2, x2, y2);
+        snprintf(b, sizeof b, "%s[0,0,%d,%d,%d,%d,%d,%d]", first ? "" : ",", X(x0, y0), Z(x0, y0), X(x1, y1), Z(x1, y1), X(x2, y2), Z(x2, y2));
+        g += b; first = false;
+    }
+    // walls: kind 9, the walkmesh's outer edges (no neighbour across them)
+    const size_t acc = 4 + 24ull * ntri;
+    for (unsigned t = 0; t < ntri; t++)
+        for (unsigned k = 0; k < 3; k++) {
+            uint16_t nb; memcpy(&nb, &id[acc + 6 * t + 2 * k], 2);
+            if (nb != 0xFFFF) continue;
+            int xa, ya, xb, yb;
+            vert(t, k, xa, ya); vert(t, (k + 1) % 3, xb, yb);
+            snprintf(b, sizeof b, ",[9,0,%d,%d,%d,%d]", X(xa, ya), Z(xa, ya), X(xb, yb), Z(xb, yb));
+            g += b;
+        }
+    // exits: kind 8, the gateway's line, labelled with where it leads
+    int exits = 0;
+    std::vector<std::string> labels;
+    if (inf.size() >= 100 + 32 * 12) {
+        for (int k = 0; k < 12; k++) {
+            const uint8_t *p = &inf[100 + 32 * k];
+            int16_t v[9]; uint16_t dest;
+            memcpy(v, p, 18); memcpy(&dest, p + 18, 2);
+            if (dest == 0x7FFF || dest >= g_ar.maplist.size()) continue;
+            // labelled only when it leads somewhere named differently (Balamb Garden's fields are
+            // all "B-Garden- Hall"), and each name once
+            std::string lab = place_of(dest);
+            if (lab == place || std::find(labels.begin(), labels.end(), lab) != labels.end()) lab.clear();
+            else labels.push_back(lab);
+            snprintf(b, sizeof b, ",[8,0,%d,%d,%d,%d,\"%s\"]", X(v[0], v[1]), Z(v[0], v[1]), X(v[3], v[4]), Z(v[3], v[4]), json_esc(lab).c_str());
+            g += b; exits++;
+        }
+    }
+    // save points (lines with SAVEENABLE / MENUSAVE: their midpoint) and draw points (others)
+    Jsm j;
+    if (j.parse(js)) {
+        for (unsigned i = 0; i < j.ent.size(); i++) {
+            const auto &s = j.ent[i];
+            if (i < j.lines) {
+                int l[6];
+                if ((Jsm::has(s, OP_SAVEENABLE) || Jsm::has(s, OP_MENUSAVE)) && Jsm::pushed_before(s, OP_SETLINE, 6, l)) {
+                    const int mx = (l[0] + l[3]) / 2, my = (l[1] + l[4]) / 2;
+                    m.saves.push_back({ X(mx, my), Z(mx, my) });
+                }
+            } else if (i >= j.lines + j.doors + j.bgs) {   // an other entity: placed by SET3 x, y, z
+                int p[3];
+                if (Jsm::has(s, OP_DRAWPOINT) && Jsm::pushed_before(s, OP_SET3, 3, p)) m.draw.push_back({ X(p[0], p[1]), Z(p[0], p[1]) });
+            }
+        }
+    }
+    for (const auto &sv : m.saves) {   // kind 7 too, as FF7 and FF9 send them (the shared table)
+        snprintf(b, sizeof b, ",[7,0,%d,%d,0,0]", sv.first, sv.second);
+        g += b;
+    }
+    g += "]}";
+    m.geo = std::move(g);
+    std::fprintf(stderr, "[fieldmap] %d %s (%s): %u triangles, %d exits, %zu save points, %zu draw points, camera right (%.2f, %.2f) up (%.2f, %.2f)\n",
+                 fid, name.c_str(), place.c_str(), ntri, exits, m.saves.size(), m.draw.size(), m.rx, m.ry, m.fx, m.fy);
+    return true;
+}
+
+void worker() {
+    int done = -2;
+    for (;;) {
+        int want;
+        {
+            std::unique_lock<std::mutex> lk(g_mx);
+            g_cv.wait(lk, [&] { return g_want != done; });
+            want = g_want;
+        }
+        done = want;
+        FieldMap m;
+        const bool ok = want >= 0 && build(want, m);
+        std::lock_guard<std::mutex> lk(g_mx);
+        if (g_want != want) continue;   // moved on meanwhile
+        if (ok) { g_map = std::move(m); g_rev++; }
+        else if (g_map.field != -1) { g_map = FieldMap{}; g_rev++; }
+    }
+}
+
+}  // namespace
+
+// The view's geometry fetch (JNI, UI thread): the current field's shapes.
+std::string ff8_fieldmap_geometry() {
+    std::lock_guard<std::mutex> lk(g_mx);
+    return g_map.geo.empty() ? std::string("{}") : g_map.geo;
+}
+
+// The snapshot's live part (game thread, ten times a second): "map":{rev, p:[x,z,deg], pts:[[kind,x,z]...]},
+// with a trailing comma, or "" off the field.
+std::string ff8_fieldmap_live(bool on_field) {
+    static std::once_flag started;
+    if (!on_field) return "";
+    const int fid = common_externals.current_field_id ? (int)*common_externals.current_field_id : -1;
+    {
+        std::lock_guard<std::mutex> lk(g_mx);
+        if (fid != g_want) { g_want = fid; g_cv.notify_one(); }
+    }
+    std::call_once(started, [] { std::thread(worker).detach(); });
+
+    std::lock_guard<std::mutex> lk(g_mx);
+    if (g_map.field != fid || g_map.geo.empty()) return "";
+    std::string j;
+    char b[160];
+    snprintf(b, sizeof b, "\"map\":{\"rev\":%u,\"id\":%d", g_rev.load(), fid);
+    j += b;
+    const unsigned count = ff8_externals.field_state_other_count ? *ff8_externals.field_state_other_count : 0;
+    ff8_field_state_other *o = ff8_externals.field_state_others ? (*ff8_externals.field_state_others).get() : nullptr;
+    auto X = [&](int x, int y) { return (int)std::lround(x * g_map.rx + y * g_map.ry); };
+    auto Z = [&](int x, int y) { return (int)std::lround(x * g_map.fx + y * g_map.fy); };
+    if (o && count && count < 64) {
+        // the party leader: SETPC gives each party member's entity its character id (254: none);
+        // the followers stand where the leader does
+        const unsigned lead = ff8_externals.savemap ? ff8_externals.savemap->party[0] : 0;
+        int pc = -1;
+        for (unsigned i = 0; i < count; i++) if (o[i].setpc == lead) { pc = (int)i; break; }
+        for (unsigned i = 0; pc < 0 && i < count; i++) if (o[i].setpc < 254) pc = (int)i;
+        if (pc >= 0) {
+            const int x = o[pc].position_x >> 12, y = o[pc].position_y >> 12;
+            // direction 0..255 (measured on the Thor: 0 faces -y, 64 +x, 128 +y); to map degrees
+            // (0 = up, clockwise)
+            const float a = o[pc].direction * (6.2831853f / 256.f);
+            const float dx = std::sin(a), dy = -std::cos(a);
+            const float mx = dx * g_map.rx + dy * g_map.ry, mz = dx * g_map.fx + dy * g_map.fy;
+            int deg = (int)std::lround(std::atan2(mx, mz) * 57.29578f);
+            if (deg < 0) deg += 360;
+            snprintf(b, sizeof b, ",\"p\":[%d,%d,%d]", X(x, y), Z(x, y), deg);
+            j += b;
+            static int logged = -1;
+            if (logged != fid) {
+                logged = fid;
+                std::fprintf(stderr, "[fieldmap] player: entity %d of %u, at (%d, %d), direction %u\n", pc, count, x, y, o[pc].direction);
+            }
+        }
+    }
+    j += ",\"pts\":[";
+    bool first = true;
+    for (const auto &s : g_map.saves) {
+        snprintf(b, sizeof b, "%s[7,%d,%d]", first ? "" : ",", s.first, s.second);
+        j += b; first = false;
+    }
+    for (const auto &d : g_map.draw) {
+        snprintf(b, sizeof b, "%s[6,%d,%d]", first ? "" : ",", d.first, d.second);
+        j += b; first = false;
+    }
+    j += "]},";
+    return j;
+}
