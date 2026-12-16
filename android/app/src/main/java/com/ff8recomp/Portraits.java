@@ -108,7 +108,7 @@ final class Portraits {
     }
 
     /** FF8's LZSS (the PS1 one: a 4 KB window starting at 0xFEE, flag bit 1 = a literal). */
-    private static byte[] lzss(byte[] src, int outLen) {
+    static byte[] lzss(byte[] src, int outLen) {
         byte[] out = new byte[outLen];
         byte[] win = new byte[4096];
         int wp = 0xFEE, i = 0, o = 0;

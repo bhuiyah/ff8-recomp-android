@@ -735,6 +735,38 @@ repository.
   battle_menu_full on, the battle opened in the full view (header, tabs, enemy, party, deck, Close).
   Not tested: the Limit button beside Attack (no Limit was ready).
 
+## 2026-12-16: 0.4.25 -- the DS view; HP bars against the real largest HP
+- **DS view** (DsView.java, DsArt.java, DsGlobe.java; Settings > Screen > Second screen style, `ds_view`,
+  off by default; FF7Recomp 2.0.50 has its own). FF8's design: the party as a Triple Triad hand, the area on
+  the card table, the globe, battles between two cards. 1240 x 1080 units on a Canvas; it replaces
+  drawPanels / onTouchEvent in CompanionView (dsOn()) only on a second screen of its own. The overlap rule:
+  nothing large on both screens, so the hand goes away while the game's own menu is open.
+- Art: 2013 menu.fs (sysfld00/01 letters, iconfl00-03 with palettes 2 light / 5 red / 6 yellow / 9 elements,
+  gf_big00/01, mc00-09 11 cards a sheet + the back as the 12th, magita = leather), Remastered main.zzz
+  (textures\\hires\\*, the same layout x4; textures\\cards\\cards_0-13, 8 cards a sheet, 190 of 192; back_0 =
+  the cloth; text_0 = coloured elements). Letters: 24 x 24 cells, 21 a row, in the order of FF8's text codes
+  from 0x20; advances are measured from the pixels.
+- **Cards are 0.78 as wide as tall** (DsArt.CARD_ASPECT): their square pictures are drawn on the 384 x 224
+  plane of a 4:3 screen. Checked by laying 4 card faces on the menu portraits:.
+- GF ids on the sheets: gf_big00 0-3 / 8-11, gf_big01 4-7 / 12-15.
+- **Largest HP**: the savemap's max_hp lacks junctions (a full bar for Rinoa with 531 of 1969, since the first
+  panels). The game's 0x495EF0 fills the party's records (0x1CFF000 + 0x1D0 * slot: +0x174 max HP,
+  +0x1BB Str Vit Mag Spr Spd Luck Eva Hit); its menus and field scripts call it all the time. The snapshot
+  calls it outside battles when the party's part of the savemap has changed, and sends "st".
+- Feed: party "gfid" and "st", enemies "card" (its Triple Triad card, by name) and "draws" (the data file's info
+  section behind the name pointer: +0xF4/+0xF5 the levels of the middle and high lists, +0x104 3 lists of
+  4 x {id, 0}; ids from 64 are GFs, left out once you have them), cards and gfs with their ids.
+- Tried first on an emulator: a test app with the same DsView/DsArt/DsGlobe and made-up states draws every page
+  of both editions (not in the repository).
+- "Can be missed here" stays on the main page (the user): a line with the menu's NOTICE label under the place's
+  name; it unfolds by itself for 12 s in a new stretch (the panels' own "miss_seen"), a touch toggles it.
+- Eva is shown as the game's page does: the record's value * 100 / 255 (6 -> 2%); Hit as it is.
+- Thor (Remastered): world map, two Dollet fields and the change between them, the game's menu open, two battles
+  (2 Jelleyes, 3 Fastitocalons): commands, targets by card, GF by one touch (Shiva), Draw (the game's list was
+  the one shown: Blizzaga, Scan, Water), KO, red cards, the panels' bars. Zell's nine stats equal the game's page.
+  Not tested on a device: the 2013 edition, a Limit, Magic / Item lists in the new look, more than 3 enemies, a
+  card game. No review by fresh eyes yet.
+
 ## 2026-12-16: 0.4.24 -- finds, card players and who answers on the area map (FF9Recomp 1.0.49 parity)
 - src/ffnx_port/fieldfinds_ff8.cpp: each entity's talk script (a line's scripts 2 to 7) is walked through with the save's
   real variables, following both ways where the answer is not known (PSHI_L, variables from 1024 on). Reaching ADDITEM,

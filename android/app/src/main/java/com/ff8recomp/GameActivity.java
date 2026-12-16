@@ -1164,6 +1164,7 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback {
         panels.setBattleMenu(getIntent().getBooleanExtra("battle_menu", true));
         panels.setBattleMenuHideTop(getIntent().getBooleanExtra("battle_menu_hide", true));
         panels.setBattleMenuFull(getIntent().getBooleanExtra("battle_menu_full", false));
+        panels.setDsView(getIntent().getBooleanExtra("ds_view", false));
         layers.addView(panels);
         // the top screen's CRT filter here too, over the panels and the battle windows
         if (getIntent().getBooleanExtra("crt_filter", false)) layers.addView(new CrtOverlay(ctx));

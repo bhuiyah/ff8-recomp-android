@@ -49,7 +49,7 @@ public class CompanionView extends View {
     private static native void nativeBattleTap(float x, float y);
     private static native void nativeBattleBack();
 
-    private static final int CMD_SPEED = 1, CMD_SAVE = 2, CMD_LOAD = 3, CMD_BATTLES = 4, CMD_BPLUS = 5, CMD_FPS = 6;   // companion.cpp / boosters.cpp
+    static final int CMD_SPEED = 1, CMD_SAVE = 2, CMD_LOAD = 3, CMD_BATTLES = 4, CMD_BPLUS = 5, CMD_FPS = 6;   // companion.cpp / boosters.cpp
     private static final int PAD_Y = 0x8000;   // Triangle: the game's main menu
 
     // FF7's menu colours
@@ -67,7 +67,7 @@ public class CompanionView extends View {
     private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint emoji = new Paint(Paint.ANTI_ALIAS_FLAG);
     private volatile android.graphics.Bitmap worldMap;   // WorldMap: drawn from the game files
-    private volatile android.graphics.Bitmap worldMap8;  // WorldMap8: FF8's, the same way
+    volatile android.graphics.Bitmap worldMap8;  // WorldMap8: FF8's, the same way
     private final Paint mapPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
     private volatile android.graphics.Bitmap[] portraits;   // Portraits: from the game files
     private final RectF r = new RectF();
@@ -178,6 +178,8 @@ public class CompanionView extends View {
             try { state = new JSONObject(nativeState()); } catch (JSONException e) { state = new JSONObject(); }
             fieldMapPoll();
             updateDim(state.optInt("cine") == 1);
+            String md = state.optString("mode");
+            if ("field".equals(md) || "world".equals(md)) lastPlay = md;
             if (guide == null && android.os.SystemClock.uptimeMillis() - guideCheckedAt > 2000) refreshGuide();
             String gs = GuideInstaller.status;
             if (gs != null && System.currentTimeMillis() < GuideInstaller.statusUntil) { flash = gs; flashUntil = GuideInstaller.statusUntil; }
@@ -333,7 +335,8 @@ public class CompanionView extends View {
 
     @Override
     protected void onDraw(Canvas c) {
-        drawPanels(c);
+        if (dsOn()) { bmShown = false; ds.draw(c, getWidth(), getHeight(), state); }
+        else drawPanels(c);
         if (bmShown) {
             // the game's windows off the top screen while the menu shows what they would; at
             // other times (between turns, a window the menu cannot show) only the HP / ATB list.
@@ -1009,15 +1012,20 @@ public class CompanionView extends View {
     // Map units: +x right, +z up (the field camera's view, turned flat).
     private static native String nativeMap();
     private int fmRev = -1;
-    private JSONObject fmGeo;
-    private final android.graphics.Path fmFloor = new android.graphics.Path(), fmScreen = new android.graphics.Path();
-    private float[] fmWalls = new float[0], fmWallsScr = new float[0];
-    private final List<float[]> fmExits = new ArrayList<>();
-    private final List<String> fmExitLabels = new ArrayList<>();
+    JSONObject fmGeo;                                   // these without "private" are read by DsView too
+    final android.graphics.Path fmFloor = new android.graphics.Path();
+    private final android.graphics.Path fmScreen = new android.graphics.Path();
+    float[] fmWalls = new float[0];
+    private float[] fmWallsScr = new float[0];
+    final List<float[]> fmExits = new ArrayList<>();
+    final List<String> fmExitLabels = new ArrayList<>();
     private String fmName = "";
-    private float fmMinX, fmMaxX, fmMinZ, fmMaxZ, fmFx0, fmFx1, fmFz0, fmFz1;   // the field's bounds; the eased framing
-    private boolean fmFramed, fmHavePlayer;
-    private float fmPx, fmPz, fmTx, fmTz, fmDeg;          // the player, shown (eased) and reported
+    float fmMinX, fmMaxX, fmMinZ, fmMaxZ;
+    private float fmFx0, fmFx1, fmFz0, fmFz1;   // the field's bounds; the eased framing
+    private boolean fmFramed;
+    boolean fmHavePlayer;
+    float fmTx, fmTz;
+    private float fmPx, fmPz, fmDeg;          // the player, shown (eased) and reported
     private long fmRoomAt, fmLastDraw, fmLastTrail;
     private final float[] fmTrail = new float[2 * 40];
     private int fmTrailN, fmTrailHead;
@@ -1735,6 +1743,47 @@ public class CompanionView extends View {
         }
     }
 
+    // ---- the DS view (DsView), Settings > Screen > Second screen style -------------------------
+    // Drawn in the panels' place on a second screen of its own; the panels stay for the narrow
+    // column beside the game and the ones that open over it. Until its art is read, and where it
+    // can't be, the panels show.
+    private DsView ds;
+    String lastPlay = "";                    // field or world: what the menu was opened from
+    private boolean dsOn() {
+        return ds != null && ds.ready() && state.optInt("ready") == 1 && ff8() && onHide == null && !narrow();
+    }
+    void setDsView(boolean on) {
+        if (!on) { ds = null; return; }
+        final DsView d = ds = new DsView(this);
+        final Context app = getContext().getApplicationContext();
+        new Thread(() -> d.load(new java.io.File(Storage.root(app), "game")), "ds-view").start();
+    }
+    boolean battleMenuOn() { return battleMenuOn; }
+    /** The DS view drew the battle menu; covers: it shows what the game's own windows would (they can go). */
+    void battleDrawn(boolean covers) { bmShown = true; bmCovers = covers; }
+    boolean hasGuide() { return guide != null; }
+    String note() { return flash != null && System.currentTimeMillis() < flashUntil ? flash : null; }
+    Missables.Stretch missables() { return missOn ? Missables.at(missTestSc > 0 ? missTestSc : state.optInt("sc")) : null; }
+    /** The first time this stretch is shown: its list opens by itself once, as on the panels. */
+    boolean newStretch(Missables.Stretch m) {
+        if (prefs.getInt("miss_seen", 0) == m.from) return false;
+        prefs.edit().putInt("miss_seen", m.from).apply();
+        return true;
+    }
+    void tapFeel() { Haptics.tap(this, android.view.HapticFeedbackConstants.VIRTUAL_KEY); }
+    void guideTap() {
+        refreshGuide();                      // installed or removed meanwhile
+        if (guide != null) openGuide();
+        else GuideInstaller.start(getContext(), getDisplay() != null ? getDisplay().getDisplayId() : -1);
+    }
+    void command(int cmd) { for (Button b : buttons) if (b.cmd == cmd && b.pad == 0) fire(b); }
+    void menuTap() { for (Button b : buttons) if (b.pad == PAD_Y) fire(b); }
+    /** "" when the game runs at a frame rate battles can't be switched from. */
+    String battleFpsText() {
+        int fps = state.optInt("fpsmode", -1);
+        return fps == 2 ? "Battles 30 FPS" : fps == 1 ? "Battles 15 FPS" : "";
+    }
+
     // ---- the touch battle menu (battle_menu_ff8.cpp "bm"; FF7Recomp 2.0.1/2.0.2) --------------
     // In battle the Auto tab is the game's battle menu drawn for touch: the enemies across the
     // top (tap one for what Scan would tell), whose turn it is with the party's portraits and
@@ -1743,11 +1792,12 @@ public class CompanionView extends View {
     // the gold outline and the hand. Lists the menu cannot draw yet (GF, Item, Draw...) stay on
     // the main screen, with Back here.
 
-    private static native void nativeBattleMenu(int kind, int a, int b);
+    static native void nativeBattleMenu(int kind, int a, int b);
     private static native void nativeBattleMenuShown();
-    private static native void nativeBattleMenuLayout(int per);   // the D-pad follows the lists' layout (battle_menu_ff8.cpp)
+    static native void nativeBattleMenuLayout(int per);   // the D-pad follows the lists' layout (battle_menu_ff8.cpp)
     private static native void nativeBattleStatusHidden();
-    private static final int BM_CMD = 1, BM_LIMIT = 2, BM_LIST = 4, BM_TARGET = 5, BM_BACK = 6, BM_DRAW = 7, BM_STOCK = 8,
+    static final int CMD_ID_GF = 3;          // the kernel's battle command
+    static final int BM_CMD = 1, BM_LIMIT = 2, BM_LIST = 4, BM_TARGET = 5, BM_BACK = 6, BM_DRAW = 7, BM_STOCK = 8,
             BM_ENEMY = 100, BM_ENEMY_BACK = 101, BM_GUIDE = 102, BM_MORE = 103;
     /** When the battle menu last had the game's windows off the top screen: the top screen's
      *  BattleHud shows the HP while it is recent (FF7Recomp 2.0.20). */
@@ -1884,7 +1934,7 @@ public class CompanionView extends View {
     }
 
     /** What an element mask does to an enemy: "Absorbs", "Immune", "Weak", "Half", or null. */
-    private static String elementEffect(JSONObject e, int mask) {
+    static String elementEffect(JSONObject e, int mask) {
         if (e == null || mask == 0) return null;
         List<String> el = elementNames(mask);
         if (el.isEmpty()) return null;
@@ -2382,6 +2432,7 @@ public class CompanionView extends View {
             invalidate();
             return true;
         }
+        if (dsOn()) return ds.touch(e);
         if (battleMenuTouch(e)) return true;
         switch (e.getActionMasked()) {
         case MotionEvent.ACTION_DOWN:

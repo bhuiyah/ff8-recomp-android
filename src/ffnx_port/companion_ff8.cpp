@@ -140,6 +140,64 @@ unsigned hp_as_shown(unsigned i, unsigned hp, unsigned mhp) {
 }
 void hp_view_reset() { for (HpView &v : g_hp_view) v = HpView(); }
 
+// ---- the party's stats as the game works them out, junctions and abilities counted: the save's own
+// max_hp lacks them (Rinoa 531 of 1969 showed as a full bar). The slot's record (0x1CFF000 + 0x1D0 *
+// slot: +0x174 max HP, +0x1BB Str Vit Mag Spr Spd Luck Eva Hit) is filled by the game's 0x495EF0,
+// which its menus and the field scripts' party commands call after every change. Outside battle it is
+// called here too, once whenever the party's part of the savemap has changed, so the record is never
+// stale (after loading a save nothing has filled it yet). Battles fill it themselves.
+constexpr uint32_t k_party_stats = 0x495EF0, k_stat_rec = 0x1CFF000, k_stat_stride = 0x1D0;
+bool party_stats_fresh(const savemap_ff8 *sm, int mode) {
+    static const uint8_t op[] = { 0x56, 0x57, 0xC6, 0x05 };   // push esi; push edi; mov byte ptr [..], 0
+    static const bool known = memcmp((const void *)(uintptr_t)k_party_stats, op, sizeof op) == 0;
+    if (!known) return false;
+    static uint64_t done = 0;
+    static bool ever = false;
+    if (mode != MODE_FIELD && mode != MODE_WORLDMAP) return ever;   // battles, their results, the menus: the game's own calls keep it right
+    uint64_t h = 1469598103934665603ull;
+    auto mix = [&h](const void *p, size_t n) { for (size_t i = 0; i < n; i++) h = (h ^ ((const uint8_t *)p)[i]) * 1099511628211ull; };
+    mix(sm->party, sizeof sm->party);
+    for (int i = 0; i < 3; i++) if (sm->party[i] < CHAR_NUM) mix(&sm->chars[sm->party[i]], sizeof sm->chars[0]);
+    if (!ever || h != done) {
+        guest::gfn<void()>::from_va(k_party_stats)();
+        done = h;
+        ever = true;
+    }
+    return true;
+}
+
+// The Triple Triad card with this enemy's name (0-109), or -1.
+int card_of(const std::string &name) {
+    static std::vector<std::string> cards;
+    if (cards.empty()) for (int i = 0; i < 110; i++) cards.push_back(text(ff8_get_card_name(i), 24));
+    for (int i = 0; i < 110; i++) if (!name.empty() && cards[i] == name) return i;
+    return -1;
+}
+
+// What can be drawn from an enemy: its data file's info section, which its battle slot's first dword
+// leads to (the name at +0). +0xF4 / +0xF5 the levels its middle and high lists begin at, +0x104 the
+// low, middle and high lists, 4 x {id, 0} each; ids from 64 are GFs (drawn once, then gone).
+std::string draw_list(const savemap_ff8 *sm, uint32_t info, unsigned level) {
+    uint8_t d[0x11C];
+    if (!safe_read(info, d, sizeof d)) return "";
+    const unsigned set = level >= d[0xF5] ? 2 : level >= d[0xF4] ? 1 : 0;
+    std::string j;
+    char b[96];
+    for (int i = 0; i < 4; i++) {
+        const unsigned id = d[0x104 + 8 * set + 2 * i];
+        std::string n;
+        unsigned e = 0;
+        if (id >= 64 && id < 64 + G_FORCE_NUM) {
+            if (sm->gfs[id - 64].exists) continue;
+            n = text((const char *)sm->gfs[id - 64].name, 12);
+        } else if (id > 0 && id < 57) { n = magic_name(id); e = (unsigned)kernel()->magic[id].element; }
+        if (n.empty()) continue;
+        snprintf(b, sizeof b, "%s[\"%s\",%u,%d]", j.empty() ? "" : ",", n.c_str(), e, id >= 64 ? 1 : 0);
+        j += b;
+    }
+    return j;
+}
+
 // ---- place names: the game's menu/areames.dc1 (what its save list shows), by the savemap's
 // location id: a u16 count, u16 offsets, FF8 text. 0x0E nn in it is a name from main's
 // namedic.bin (the same layout, nn - 0x20: Galbadia, Esthar, ... Lunar Base, Ultimecia Castle).
@@ -315,6 +373,7 @@ std::string ff8_companion_snapshot() {
     j += ff8_fieldmap_live(mode == MODE_FIELD);   // the Map tab: where the party is on this field
     j += ff8_worldmap_live(mode == MODE_WORLDMAP);   // the Map tab on the world map
 
+    const bool stats = party_stats_fresh(sm, mode);
     // the party: up to 3 members (0xFF ends the list)
     j += "\"party\":[";
     bool first = true;
@@ -324,6 +383,9 @@ std::string ff8_companion_snapshot() {
         const savemap_ff8_character &c = sm->chars[id];
         const unsigned lv = std::min(100u, c.exp / 1000 + 1);
         unsigned hp = c.current_hp, mhp = std::max<uint16_t>(c.max_hp, c.current_hp);
+        const uint8_t *rec = (const uint8_t *)(uintptr_t)(k_stat_rec + k_stat_stride * slot);
+        unsigned full = 0;
+        if (stats) { uint16_t v; memcpy(&v, rec + 0x174, 2); if (v > 0 && v <= 9999) full = mhp = std::max<unsigned>(v, hp); }
         int atb = -1;
         if (mode == MODE_BATTLE && ff8_externals.battle_char_struct_dword_1D27B10) {   // the battle's own numbers
             const battle_slot s = slot_at(slot);
@@ -335,6 +397,11 @@ std::string ff8_companion_snapshot() {
         snprintf(b, sizeof b, "%s{\"id\":%u,\"lv\":%u,\"hp\":%u,\"mhp\":%u,\"atb\":%d,", first ? "" : ",", id, lv, hp, mhp, atb);
         j += b;
         kv(j, "name", char_name(sm, id));
+        if (full) {   // HP Str Vit Mag Spr Spd Eva Hit Luck, in the order of the game's Junction page
+            snprintf(b, sizeof b, "\"st\":[%u,%u,%u,%u,%u,%u,%u,%u,%u],", full, rec[0x1BB], rec[0x1BC], rec[0x1BD], rec[0x1BE],
+                     rec[0x1BF], rec[0x1C1], rec[0x1C2], rec[0x1C0]);
+            j += b;
+        }
         // junctions: the magic on each stat
         static const char *const stat[] = { "HP", "Str", "Vit", "Mag", "Spr", "Spd", "Eva", "Hit", "Luck" };
         const uint8_t js[] = { c.j_hp, c.j_str, c.j_vit, c.j_mag, c.j_spr, c.j_spd, c.j_eva, c.j_hit, c.j_lck };
@@ -344,6 +411,14 @@ std::string ff8_companion_snapshot() {
             if (!js[s]) continue;
             j += f2 ? "" : ",";
             j += "{\"s\":\""; j += stat[s]; j += "\",\"n\":\""; j += magic_name(js[s]); j += "\"}";
+            f2 = false;
+        }
+        j += "],\"gfid\":[";   // which GFs they are (their names can be changed)
+        f2 = true;
+        for (int g = 0; g < G_FORCE_NUM; g++) {
+            if (!(c.gfs & (1u << g)) || !sm->gfs[g].exists) continue;
+            snprintf(b, sizeof b, "%s%d", f2 ? "" : ",", g);
+            j += b;
             f2 = false;
         }
         j += "],\"gf\":[";
@@ -378,7 +453,7 @@ std::string ff8_companion_snapshot() {
     for (int g = 0; g < G_FORCE_NUM; g++) {
         const savemap_ff8_gf &gf = sm->gfs[g];
         if (!gf.exists) continue;
-        snprintf(b, sizeof b, "%s{\"hp\":%u,\"exp\":%u,\"kills\":%u,", first ? "" : ",", (unsigned)gf.HPs, gf.exp, (unsigned)gf.kills);
+        snprintf(b, sizeof b, "%s{\"id\":%d,\"hp\":%u,\"exp\":%u,\"kills\":%u,", first ? "" : ",", g, (unsigned)gf.HPs, gf.exp, (unsigned)gf.kills);
         j += b;
         kv(j, "name", text((const char *)gf.name, 12), false);
         j += "}";
@@ -410,13 +485,13 @@ std::string ff8_companion_snapshot() {
             const unsigned q = tt.cards[i] & 0x7F;
             if (!q) continue;
             kinds++; total += q;
-            snprintf(b, sizeof b, "%s[\"%s\",%u]", first ? "" : ",", text(ff8_get_card_name(i), 24).c_str(), q);
+            snprintf(b, sizeof b, "%s[\"%s\",%u,0,%d]", first ? "" : ",", text(ff8_get_card_name(i), 24).c_str(), q, i);
             j += b;
             first = false;
         }
         for (int i = 0; i < 33; i++) if (tt.cards_rare[i / 8] & (1u << (i % 8))) {
             rare++;
-            snprintf(b, sizeof b, "%s[\"%s\",1,1]", first ? "" : ",", text(ff8_get_card_name(77 + i), 24).c_str());
+            snprintf(b, sizeof b, "%s[\"%s\",1,1,%d]", first ? "" : ",", text(ff8_get_card_name(77 + i), 24).c_str(), 77 + i);
             j += b;
             first = false;
         }
@@ -442,6 +517,9 @@ std::string ff8_companion_snapshot() {
                      shown_hp, s.max_hp());   // drops with the hit, not before
             j += b;
             kv(j, "name", text(name, 24));
+            snprintf(b, sizeof b, "\"card\":%d,", card_of(text(name, 24)));
+            j += b;
+            j += "\"draws\":[" + draw_list(sm, name_va, s.level()) + "],";
             std::string weak, absorb, nul, half;
             auto add = [](std::string &l, const char *n) { l += l.empty() ? "\"" : ",\""; l += n; l += "\""; };
             for (int e = 0; e < 8; e++) {

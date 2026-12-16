@@ -34,6 +34,9 @@ bottom screen is the companion.
 | ![The launcher's Game files page](docs/images/launcher-game-files.jpg) | ![The launcher's Settings page: frame rate and performance](docs/images/launcher-settings.jpg) |
 | **Game files**: import, rebuild, or repair from Steam | **Settings**: frame rate, performance, display and language |
 
+<p align="center"><img src="docs/images/0.4.25/ds-view-battle.jpg" width="760" alt="The DS view in battle: Zell's and a Fastitocalon's Triple Triad cards on the bottom screen, with the commands between them"><br>
+<b>DS view</b> (Settings > Screen > Second screen style): the bottom screen as if FF8 had come out on DS, drawn with your own copy's art. Your party is a Triple Triad hand (a card turns red in danger), the area lies on the card table, the world is a globe, and battles are fought between your card and the enemy's, with what hurts it and what it carries to draw</p>
+
 <p align="center"><img src="docs/images/0.4.21/area-map-tomb.jpg" width="520" alt="The bottom screen's Map tab in the Tomb of the Unknown King: the walkable floor, an exit, a draw point, a save point and the party's marker"><br>
 <b>Area map</b> (bottom screen, Map tab; Auto shows it while you walk): drawn from your own copy's field files each time you enter a field: where you can walk, the exits (named where they lead to a differently named place), draw points and save points, and where you are and which way you face</p>
 

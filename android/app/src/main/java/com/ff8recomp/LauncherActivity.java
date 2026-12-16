@@ -2195,6 +2195,28 @@ public class LauncherActivity extends Activity {
             second.setChecked(prefs.getBoolean("bottom_screen", true));
             second.setOnCheckedChangeListener((b, on) -> prefs.edit().putBoolean("bottom_screen", on).apply());
             col.addView(second);
+            // the DS view (DsView.java), as FF7Recomp 2.0.50: an option beside the panels
+            col.addView(text("Second screen style", 16, TEXT));
+            RadioGroup styleGroup = new RadioGroup(this);
+            final String[] styleNames = { "Panels", "DS view" };
+            final String[] styleNotes = { "everything at once: tabs, the party, the touch buttons",
+                                          "one big thing at a time, drawn with the game's own art: your party as Triple Triad cards, "
+                                          + "the area on the card table, the world as a globe; the rest is behind More" };
+            for (int k = 0; k < 2; k++) {
+                RadioButton rb = new RadioButton(this);
+                rb.setId(View.generateViewId());
+                android.text.SpannableString label = new android.text.SpannableString(styleNames[k] + "   " + styleNotes[k]);
+                label.setSpan(new android.text.style.ForegroundColorSpan(DIM), styleNames[k].length(), label.length(), 0);
+                label.setSpan(new android.text.style.RelativeSizeSpan(0.85f), styleNames[k].length(), label.length(), 0);
+                rb.setText(label);
+                rb.setTextColor(TEXT);
+                rb.setTextSize(16);
+                final boolean dsStyle = k == 1;
+                rb.setOnClickListener(x -> prefs.edit().putBoolean("ds_view", dsStyle).apply());
+                styleGroup.addView(rb);
+                if (prefs.getBoolean("ds_view", false) == dsStyle) rb.setChecked(true);
+            }
+            col.addView(styleGroup);
             CheckBox deckBox = new CheckBox(this);
             deckBox.setText("Second screen buttons\nMenu, Save, Load, Speed and Battles along the bottom of the panels, "
                     + "also where they are on the only screen. "
@@ -3976,6 +3998,7 @@ public class LauncherActivity extends Activity {
                     .putExtra("panel_key", panels ? prefs.getInt("panel_key", 0) : 0)   // FF7Recomp #87
                     .putExtra("bottom_screen", panels && prefs.getBoolean("bottom_screen", true))
                     .putExtra("bottom_buttons", prefs.getBoolean("bottom_buttons", true))
+                    .putExtra("ds_view", prefs.getBoolean("ds_view", false))
                     .putExtra("battle_menu", prefs.getBoolean("battle_menu", true))
                     .putExtra("battle_menu_hide", prefs.getBoolean("battle_menu_hide", true))
                     .putExtra("battle_menu_full", prefs.getBoolean("battle_menu_full", false))
