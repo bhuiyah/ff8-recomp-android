@@ -34,6 +34,7 @@
 #include "ff8.h"
 #include "ff8/zzz_archive.h"
 #include "ff8/save_data.h"
+#include "fieldfinds_ff8.h"
 
 extern Zzz g_FF8ZzzArchiveMain;
 std::string ff8_area_name(unsigned id);   // companion_ff8.cpp: areames.dc1, as the save list names places
@@ -277,7 +278,8 @@ constexpr unsigned OP_SET3 = 0x1E, OP_SETLINE = 0x39, OP_MENUSAVE = 0x12E, OP_SA
 struct FieldMap {
     int field = -1;
     float rx = 1, ry = 0, fx = 0, fy = 1;   // world (x, y) -> map: right and "up" unit vectors
-    std::vector<std::pair<int, int>> draw;   // draw points, map units
+    struct Draw { int x, z, id; };
+    std::vector<Draw> draw;                  // draw points, map units; DRAWPOINT's number (0 not known)
     std::vector<std::pair<int, int>> saves;  // save points, map units
     std::string geo;                         // the shapes, JSON
 };
@@ -422,7 +424,11 @@ bool build(int fid, FieldMap &m) {
                 }
             } else if (i >= j.lines + j.doors + j.bgs) {   // an other entity: placed by SET3 x, y, z
                 int p[3];
-                if (Jsm::has(s, OP_DRAWPOINT) && Jsm::pushed_before(s, OP_SET3, 3, p)) m.draw.push_back({ X(p[0], p[1]), Z(p[0], p[1]) });
+                if (Jsm::has(s, OP_DRAWPOINT) && Jsm::pushed_before(s, OP_SET3, 3, p)) {
+                    int no;
+                    if (!Jsm::pushed_before(s, OP_DRAWPOINT, 1, &no)) no = 0;
+                    m.draw.push_back({ X(p[0], p[1]), Z(p[0], p[1]), no });
+                }
             }
         }
     }
@@ -464,7 +470,7 @@ std::string ff8_fieldmap_geometry() {
     return g_map.geo.empty() ? std::string("{}") : g_map.geo;
 }
 
-// The snapshot's live part (game thread, ten times a second): "map":{rev, p:[x,z,deg], pts:[[kind,x,z]...]},
+// The snapshot's live part (game thread, ten times a second): "map":{rev, p:[x,z,deg], pts:[[kind,x,z,state?]...]},
 // with a trailing comma, or "" off the field.
 std::string ff8_fieldmap_live(bool on_field) {
     static std::once_flag started;
@@ -518,7 +524,24 @@ std::string ff8_fieldmap_live(bool on_field) {
         j += b; first = false;
     }
     for (const auto &d : g_map.draw) {
-        snprintf(b, sizeof b, "%s[6,%d,%d]", first ? "" : ",", d.first, d.second);
+        snprintf(b, sizeof b, "%s[6,%d,%d,%d]", first ? "" : ",", d.x, d.z, ff8_draw_point_empty(d.id) ? 1 : 0);
+        j += b; first = false;
+    }
+    // what the field's scripts say can be found, played or talked to now (fieldfinds_ff8.cpp):
+    // 10 gives something, 11 a card player, 12 answers; a draw or save point's own entity answers
+    // too, so what stands on one is left out
+    static std::vector<FieldFind> finds;
+    ff8_field_finds(fid, finds);
+    for (const auto &f : finds) {
+        const int x = X(f.x, f.y), z = Z(f.x, f.y);
+        auto by = [&](int px, int pz) { const double dx = px - x, dz = pz - z; return dx * dx + dz * dz < 60.0 * 60.0; };
+        bool on = false;
+        if (f.kind != FIND_GIVES) {
+            for (const auto &s : g_map.saves) on = on || by(s.first, s.second);
+            for (const auto &d : g_map.draw) on = on || by(d.x, d.z);
+        }
+        if (on) continue;
+        snprintf(b, sizeof b, "%s[%d,%d,%d]", first ? "" : ",", 9 + f.kind, x, z);
         j += b; first = false;
     }
     j += "]},";

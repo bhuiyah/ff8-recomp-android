@@ -2204,6 +2204,15 @@ public class LauncherActivity extends Activity {
             deckBox.setChecked(prefs.getBoolean("bottom_buttons", true));
             deckBox.setOnCheckedChangeListener((b, on) -> prefs.edit().putBoolean("bottom_buttons", on).apply());
             col.addView(deckBox);
+            // FF7Recomp 2.0.48 (#141), FF9Recomp: read by the panels when the game starts
+            CheckBox dimBox = new CheckBox(this);
+            dimBox.setText("Dim the panels in cutscenes\nThe panels darken while a movie or a scene plays and you have no control, "
+                    + "and brighten when you have it again. Off: they stay lit");
+            dimBox.setTextColor(TEXT);
+            dimBox.setTextSize(16);
+            dimBox.setChecked(prefs.getBoolean("panel_dim", true));
+            dimBox.setOnCheckedChangeListener((b, on) -> prefs.edit().putBoolean("panel_dim", on).commit());
+            col.addView(dimBox);
             // Missable warnings (Missables.java, as FF9Recomp 1.0): read by the panels when the game starts
             CheckBox missBox = new CheckBox(this);
             missBox.setText("Missable warnings\nOn the panels' Auto tab: what can only be done in the stretch of the story "

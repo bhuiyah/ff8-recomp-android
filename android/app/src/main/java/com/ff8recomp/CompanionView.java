@@ -157,7 +157,10 @@ public class CompanionView extends View {
     private long seenSince;
     private android.animation.ValueAnimator dimAnim;
 
+    private boolean dimScenes = true;    // Settings > Screen > Dim the panels in cutscenes (FF7Recomp #141); off: always lit
+
     private void updateDim(boolean cine) {
+        if (!dimScenes) return;
         long now = android.os.SystemClock.uptimeMillis();
         if (cine != seenCine) { seenCine = cine; seenSince = now; }
         if (cine == dimTarget || now - seenSince < (cine ? DIM_HOLD_IN : DIM_HOLD_OUT)) return;
@@ -199,6 +202,7 @@ public class CompanionView extends View {
         wmWhole = prefs.getBoolean("wm_whole", false);
         android.content.SharedPreferences lp = c.getSharedPreferences("launcher", Context.MODE_PRIVATE);
         missOn = lp.getBoolean("missables", true);   // Settings > Screen
+        dimScenes = lp.getBoolean("panel_dim", true);
         missTestSc = lp.getInt("miss_test_sc", 0);
         final Context app = c.getApplicationContext();
         new Thread(() -> {
@@ -1000,7 +1004,8 @@ public class CompanionView extends View {
     // The shapes of the field the party is in come from nativeMap() when the snapshot's map
     // revision changes (src/ffnx_port/fieldmap_ff8.cpp): [kind, 0, coords..., label?] with kind
     // 0 floor triangle, 9 wall edge, 8 exit line (label: where it leads). The snapshot's "map"
-    // has the player p:[x, z, degrees] and pts:[[kind, x, z]] (6 draw point, 7 save point).
+    // has the player p:[x, z, degrees] and pts:[[kind, x, z, state]]: 6 draw point (state 1: empty), 7 save
+    // point, 10 something to find, 11 a card player, 12 something else that answers.
     // Map units: +x right, +z up (the field camera's view, turned flat).
     private static native String nativeMap();
     private int fmRev = -1;
@@ -1142,14 +1147,54 @@ public class CompanionView extends View {
         // draw points (pink diamonds) and save points (blue rings)
         JSONObject m = state.optJSONObject("map");
         JSONArray pts = m != null ? m.optJSONArray("pts") : null;
-        boolean anyDraw = false, anySave = false;
+        boolean anyDraw = false, anySave = false, anyFind = false, anyCards = false, anyTalk = false;
+        // the small dots first, under everything else
+        for (int i = 0; pts != null && i < pts.length(); i++) {
+            JSONArray q = pts.optJSONArray(i);
+            if (q == null || q.optInt(0) != 12) continue;
+            anyTalk = true;
+            float X = ox + q.optInt(1) * sc, Y = oz - q.optInt(2) * sc;
+            fill.setColor(0xE6FFF3E0);
+            c.drawCircle(X, Y, 5.5f * u, fill);
+            stroke.setStrokeWidth(2 * u);
+            stroke.setColor(0xFF2A1408);
+            c.drawCircle(X, Y, 5.5f * u, stroke);
+        }
         for (int i = 0; pts != null && i < pts.length(); i++) {
             JSONArray q = pts.optJSONArray(i);
             if (q == null) continue;
             int kind = q.optInt(0);
             float X = ox + q.optInt(1) * sc, Y = oz - q.optInt(2) * sc;
             float ph = (T * 0.8f + i * 0.31f) % 1f;
-            if (kind == 6) {
+            if (kind == 10) {          // something to find: a gold dot with a glow
+                anyFind = true;
+                float gl = 0.5f + 0.5f * (float) Math.sin(T * 3 + i);
+                fill.setColor(Color.argb((int) (50 + 70 * gl), 0xFF, 0xD2, 0x4A));
+                c.drawCircle(X, Y, (15 + 7 * gl) * u, fill);
+                fill.setColor(0xFFFFD24A);
+                c.drawCircle(X, Y, 9 * u, fill);
+                stroke.setStrokeWidth(2.5f * u);
+                stroke.setColor(0xFF2A1408);
+                c.drawCircle(X, Y, 9 * u, stroke);
+            } else if (kind == 11) {   // a card player: a little card
+                anyCards = true;
+                c.save();
+                c.rotate(-10, X, Y);
+                RectF card = new RectF(X - 8 * u, Y - 11 * u, X + 8 * u, Y + 11 * u);
+                fill.setColor(0xFF58D68A);
+                c.drawRoundRect(card, 3 * u, 3 * u, fill);
+                stroke.setStrokeWidth(2.5f * u);
+                stroke.setColor(0xFF10301C);
+                c.drawRoundRect(card, 3 * u, 3 * u, stroke);
+                c.restore();
+            } else if (kind == 6 && q.optInt(3) == 1) {   // a draw point with nothing left: its outline
+                anyDraw = true;
+                android.graphics.Path d = new android.graphics.Path();
+                d.moveTo(X, Y - 14 * u); d.lineTo(X + 10 * u, Y); d.lineTo(X, Y + 14 * u); d.lineTo(X - 10 * u, Y); d.close();
+                stroke.setStrokeWidth(3 * u);
+                stroke.setColor(0xB0F0A0FF);
+                c.drawPath(d, stroke);
+            } else if (kind == 6) {
                 anyDraw = true;
                 fill.setColor(Color.argb((int) (120 * (1 - ph)), 0xE8, 0x70, 0xFF));
                 c.drawCircle(X, Y, (12 + 20 * ph) * u, fill);
@@ -1233,18 +1278,28 @@ public class CompanionView extends View {
         if (!fmExits.isEmpty()) legend.add("Exit");
         if (anyDraw) legend.add("Draw point");
         if (anySave) legend.add("Save point");
+        if (anyFind) legend.add("Find");
+        if (anyCards) legend.add("Card player");
+        if (anyTalk) legend.add("Talk or look");
         float lx = v.left + 10 * u, ly = v.bottom - 12 * u, size = 22 * u;
         float lw = 12 * u;
         for (String s : legend) lw += 30 * u + measure(s, size) + 18 * u;
+        if (lw > v.width() - 20 * u) {                 // a full one: smaller, to fit across
+            float f = (v.width() - 20 * u) / lw;
+            size *= f; lw = 12 * u;
+            for (String s : legend) lw += 30 * u * f + measure(s, size) + 18 * u * f;
+        }
+        float lk = size / (22 * u);
         fill.setColor(0xB0140803);
         c.drawRoundRect(new RectF(lx, ly - 34 * u, lx + lw, ly + 6 * u), 10 * u, 10 * u, fill);
         float x = lx + 12 * u, cy = ly - 14 * u;
         for (String s : legend) {
-            int col = s.equals("You") ? 0xFFE02828 : s.equals("Exit") ? 0xFF80ECFF : s.equals("Draw point") ? 0xFFF0A0FF : 0xFF9CD0FF;
+            int col = s.equals("You") ? 0xFFE02828 : s.equals("Exit") ? 0xFF80ECFF : s.equals("Draw point") ? 0xFFF0A0FF
+                    : s.equals("Find") ? 0xFFFFD24A : s.equals("Card player") ? 0xFF58D68A : s.equals("Talk or look") ? 0xFFFFF3E0 : 0xFF9CD0FF;
             fill.setColor(col);
-            c.drawCircle(x + 9 * u, cy, 8 * u, fill);
-            label(c, s, x + 26 * u, ly - 6 * u, size, LIGHT, Paint.Align.LEFT);
-            x += 30 * u + measure(s, size) + 18 * u;
+            c.drawCircle(x + 9 * u * lk, cy, (s.equals("Talk or look") ? 5.5f : 8) * u * lk, fill);
+            label(c, s, x + 26 * u * lk, ly - 6 * u, size, LIGHT, Paint.Align.LEFT);
+            x += 30 * u * lk + measure(s, size) + 18 * u * lk;
         }
         postInvalidateDelayed(33);   // the markers breathe and the player glides
     }

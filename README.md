@@ -37,6 +37,9 @@ bottom screen is the companion.
 <p align="center"><img src="docs/images/0.4.21/area-map-tomb.jpg" width="520" alt="The bottom screen's Map tab in the Tomb of the Unknown King: the walkable floor, an exit, a draw point, a save point and the party's marker"><br>
 <b>Area map</b> (bottom screen, Map tab; Auto shows it while you walk): drawn from your own copy's field files each time you enter a field: where you can walk, the exits (named where they lead to a differently named place), draw points and save points, and where you are and which way you face</p>
 
+<p align="center"><img src="docs/images/0.4.24/hidden-find.jpg" width="760" alt="A magazine on a laboratory floor, and the bottom screen's map with a gold dot where it lies"><br>
+<b>What there is to find</b> (on the area map): a gold dot for anything that would give you something now, hidden or not, gone once you have it; a green card for a Triple Triad player; small dots for whatever else you can talk to or look at; a hollow draw point is empty</p>
+
 <p align="center"><img src="docs/images/0.4.23/world-map-close-up.jpg" width="520" alt="The bottom screen's Map tab on the world map: a close-up of Centra with the party's marker and the way it faces"><br>
 <b>World map</b> (bottom screen, Map tab; Auto shows it on the world map): drawn from your own copy's world files, with where the party is and which way it faces; tap it for the whole world</p>
 

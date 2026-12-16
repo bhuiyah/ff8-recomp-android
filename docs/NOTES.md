@@ -735,6 +735,28 @@ repository.
   battle_menu_full on, the battle opened in the full view (header, tabs, enemy, party, deck, Close).
   Not tested: the Limit button beside Attack (no Limit was ready).
 
+## 2026-12-16: 0.4.24 -- finds, card players and who answers on the area map (FF9Recomp 1.0.49 parity)
+- src/ffnx_port/fieldfinds_ff8.cpp: each entity's talk script (a line's scripts 2 to 7) is walked through with the save's
+  real variables, following both ways where the answer is not known (PSHI_L, variables from 1024 on). Reaching ADDITEM,
+  GETCARD, ADDMAGIC or a positive ADDGIL = a find; CARDGAME = a card player; MES, ASK, MENUSHOP = answers. A path ends at
+  BATTLE. A line's REQs are not followed (story scenes); an other entity's are, three deep.
+- The runtime: scripts are in memory, u16 positions by label at [0x1D9D0E4], words at [0x1D9CF50]; an entity's first label
+  is +0x178 (that is how the runtime array, compacted after UNUSE, maps to the .jsm). Others: +0x24B talk off (HIDE sets it
+  too), +0x255 SETPC. Lines: 0x1A0 bytes, count 0x1D9D0E0, array [0x1D9CF90], ends +0x188, on +0x194. Variable n is at
+  0x1CFE9B8 + n. All addresses are read from field_scripts_init and PSHM_B after checking the opcodes.
+- Draw points: two bits each from variable 0x74 on, id - 1; 2 and 3 are empty (drawn hollow).
+- The opcode table (0xB8DE94) is preceded by CAL's 18 functions. CAL: 0 add 1 sub 2 mul 3 div 4 mod 5 neg 6 == 7 > 8 >=
+  9 < 10 <= 11 != 12 and 13 or 14 xor 15 not 16 >> 17 <<.
+- The field id changes before the new scripts are in: nothing is marked until the label table differs (3 s at most).
+- PC check over all 896 fields of the 2013 edition, same logic in Python: 53 gifts with every flag 0, about 200 card players.
+- Thor (Remastered): edview1 (2 people, empty draw point), edlabo1 (the dot on the Weapons Monthly; gone when taken),
+  dohtl_1 and doopen1a (card players; right at once after the room change). 6 to 61 us, twice a second.
+- Not tried on a device: the 2013 edition; line finds.
+- Settings > Screen > Dim the panels in cutscenes (pref panel_dim, FF7Recomp 2.0.48 #141). The option shows; a cutscene
+  with it off was not played.
+- Test picks unlock achievements: force-stop, then delete achievements/ra-pending.txt before the launcher opens.
+- build_device_kit.sh fails with MSYS_NO_PATHCONV=1 exported; the Gradle build then packs the old kit without a word.
+
 ## 2026-12-14: 0.4.23 -- the world map on the bottom screen (#34)
 - WorldMap8.java draws FF8's world once from the player's own world\dat\wmx.obj and texl.obj (2013:
   Data/lang-en/world.fs/.fi/.fl, texl LZS, wmx stored; Remastered: data\world.* in main.zzz, both
