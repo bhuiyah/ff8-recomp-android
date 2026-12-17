@@ -1009,6 +1009,7 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback {
             touch.setFloating(getIntent().getBooleanExtra("touch_float", false),     // floating sticks (FF7Recomp #95)
                     getIntent().getIntExtra("touch_float_l", 100) / 100f, getIntent().getIntExtra("touch_float_r", 100) / 100f);
             touch.setHidden(getIntent().getStringExtra("touch_hidden"));   // Buttons shown (FF7Recomp #88)
+            touch.setPadStyle(getIntent().getIntExtra("touch_dpad", 0));   // ring, cross, four buttons (FF7Recomp #147)
             touch.setAutoHide(getIntent().getIntExtra("touch_autohide", 0));   // fade out after a while (FF7Recomp #98)
             touchLayoutKey = TouchControls.layoutKey(this);
             touch.setLayout(touchLayout());   // size, opacity, positions (#28), this screen's (#66)

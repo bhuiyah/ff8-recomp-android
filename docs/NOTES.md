@@ -735,6 +735,18 @@ repository.
   battle_menu_full on, the battle opened in the full view (header, tabs, enemy, party, deck, Close).
   Not tested: the Limit button beside Attack (no Limit was ready).
 
+## 2026-12-17: 0.4.26 -- builds on devices that refuse taskset (FF7Recomp #146), D-pad styles (FF7Recomp #147)
+- FF7 2.0.56's two changes, Java only (the kit of 0.4.25 stays). The build started every process behind
+  `taskset MASK nice -n 10`; a device that refuses sched_setaffinity stopped it at its first process ("Operation not
+  permitted"). GameBuild.allowed() tries each with /system/bin/true first and leaves out what is refused; refused
+  later anyway: the build starts over without both.
+- Emulator (android-34 google_apis, -writable-system, 2013 program): taskset replaced by a script that prints the error,
+  cpu3's cpuinfo_max_freq bind-mounted higher (else no mask is chosen). 0.4.25 stops at "retn" and "lift 0"; 0.4.26
+  installed over it leaves taskset out and goes on; refused only after the test: starts over without; the real
+  taskset: used as before. Each run was watched until the lift and the first compile worked, not to a finished game.
+- touch_dpad: 0 ring, 1 cross, 2 four buttons (Settings > On-screen controls, and Size and layout). Only the
+  drawing differs. Looked at in GameActivity with a stub libff8-2013.so, a diagonal pressed. Not run on the Thor.
+
 ## 2026-12-16: 0.4.25 -- the DS view; HP bars against the real largest HP
 - **DS view** (DsView.java, DsArt.java, DsGlobe.java; Settings > Screen > Second screen style, `ds_view`,
   off by default; FF7Recomp 2.0.50 has its own). FF8's design: the party as a Triple Triad hand, the area on
