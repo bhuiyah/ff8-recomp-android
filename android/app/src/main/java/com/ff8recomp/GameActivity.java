@@ -1249,6 +1249,16 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback {
             }
             return;
         }
+        // Split, Side by side: the window opens in landscape (the manifest's orientation) and turns
+        // a moment later on a device held upright. Started before that, the game kept the landscape
+        // layout, without the panels. One that is held sideways starts after the wait.
+        if (split && !started && isWide()) {
+            if (!waitPosted) {
+                waitPosted = true;
+                new android.os.Handler(getMainLooper()).postDelayed(() -> { if (surfaceReady) startGame(); }, 1000);
+            }
+            return;
+        }
         startGame();
     }
 

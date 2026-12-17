@@ -739,6 +739,11 @@ repository.
 - Settings > Screen > "DS view on one screen too" (`ds_view_below`, off by default): Portrait, Split, and Side by side held
   upright. CompanionView.setDsBelow() lets dsOn() ignore narrow() (a tall area without the on-screen pad); with onHide
   (beside the game or over it) the panels stay.
+- Split and Side by side on a device held upright: GameActivity opens in the manifest's landscape and turns after; the game
+  could start before that and kept the landscape layout, without the panels. surfaceChanged now waits up to 1 s while the
+  window is wide, as Portrait already did.
+- Tested on an emulator (android-34, 1080x2400, 2013 art) with the release APK, recorded states and a stub
+  libff8-2013.so: the game itself did not run. -gpu host: swiftshader_indirect crashes the emulator. Not run on the Thor.
 
 ## 2026-12-17: 0.4.26 -- builds on devices that refuse taskset (FF7Recomp #146), D-pad styles (FF7Recomp #147)
 - FF7 2.0.56's two changes, Java only (the kit of 0.4.25 stays). The build started every process behind
