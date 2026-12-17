@@ -735,6 +735,11 @@ repository.
   battle_menu_full on, the battle opened in the full view (header, tabs, enemy, party, deck, Close).
   Not tested: the Limit button beside Attack (no Limit was ready).
 
+## 2026-12-16: 0.4.27 -- the DS view below the game on one screen too (FF7Recomp 2.0.55, its #145)
+- Settings > Screen > "DS view on one screen too" (`ds_view_below`, off by default): Portrait, Split, and Side by side held
+  upright. CompanionView.setDsBelow() lets dsOn() ignore narrow() (a tall area without the on-screen pad); with onHide
+  (beside the game or over it) the panels stay.
+
 ## 2026-12-17: 0.4.26 -- builds on devices that refuse taskset (FF7Recomp #146), D-pad styles (FF7Recomp #147)
 - FF7 2.0.56's two changes, Java only (the kit of 0.4.25 stays). The build started every process behind
   `taskset MASK nice -n 10`; a device that refuses sched_setaffinity stopped it at its first process ("Operation not
@@ -759,7 +764,7 @@ repository.
   the cloth; text_0 = coloured elements). Letters: 24 x 24 cells, 21 a row, in the order of FF8's text codes
   from 0x20; advances are measured from the pixels.
 - **Cards are 0.78 as wide as tall** (DsArt.CARD_ASPECT): their square pictures are drawn on the 384 x 224
-  plane of a 4:3 screen. Checked by laying 4 card faces on the menu portraits:.
+  plane of a 4:3 screen. Checked by laying 4 card faces on the menu portraits: 0.765-0.784.
 - GF ids on the sheets: gf_big00 0-3 / 8-11, gf_big01 4-7 / 12-15.
 - **Largest HP**: the savemap's max_hp lacks junctions (a full bar for Rinoa with 531 of 1969, since the first
   panels). The game's 0x495EF0 fills the party's records (0x1CFF000 + 0x1D0 * slot: +0x174 max HP,

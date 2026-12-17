@@ -1750,8 +1750,12 @@ public class CompanionView extends View {
     private DsView ds;
     String lastPlay = "";                    // field or world: what the menu was opened from
     private boolean dsOn() {
-        return ds != null && ds.ready() && state.optInt("ready") == 1 && ff8() && onHide == null && !narrow();
+        return ds != null && ds.ready() && state.optInt("ready") == 1 && ff8() && onHide == null && (!narrow() || dsBelow);
     }
+    /** Below the game on the only screen (Portrait, Split; FF7Recomp #145), where the area may be a tall one: the
+     *  DS view is centred in it. Beside the game or over it (onHide) the panels stay. */
+    private boolean dsBelow;
+    void setDsBelow() { dsBelow = true; setDsView(true); }
     void setDsView(boolean on) {
         if (!on) { ds = null; return; }
         final DsView d = ds = new DsView(this);

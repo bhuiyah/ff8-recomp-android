@@ -2217,6 +2217,14 @@ public class LauncherActivity extends Activity {
                 if (prefs.getBoolean("ds_view", false) == dsStyle) rb.setChecked(true);
             }
             col.addView(styleGroup);
+            CheckBox dsBelow = new CheckBox(this);   // FF7Recomp #145
+            dsBelow.setText("DS view on one screen too\nIn the Portrait and Split layouts, the area below the game shows the DS view instead of the panels. "
+                    + "Side by side keeps the panels, except held upright");
+            dsBelow.setTextColor(TEXT);
+            dsBelow.setTextSize(16);
+            dsBelow.setChecked(prefs.getBoolean("ds_view_below", false));
+            dsBelow.setOnCheckedChangeListener((b, on) -> prefs.edit().putBoolean("ds_view_below", on).apply());
+            col.addView(dsBelow);
             CheckBox deckBox = new CheckBox(this);
             deckBox.setText("Second screen buttons\nMenu, Save, Load, Speed and Battles along the bottom of the panels, "
                     + "also where they are on the only screen. "
@@ -4002,6 +4010,7 @@ public class LauncherActivity extends Activity {
                     .putExtra("bottom_screen", panels && prefs.getBoolean("bottom_screen", true))
                     .putExtra("bottom_buttons", prefs.getBoolean("bottom_buttons", true))
                     .putExtra("ds_view", prefs.getBoolean("ds_view", false))
+                    .putExtra("ds_view_below", prefs.getBoolean("ds_view_below", false))
                     .putExtra("battle_menu", prefs.getBoolean("battle_menu", true))
                     .putExtra("battle_menu_hide", prefs.getBoolean("battle_menu_hide", true))
                     .putExtra("battle_menu_full", prefs.getBoolean("battle_menu_full", false))
