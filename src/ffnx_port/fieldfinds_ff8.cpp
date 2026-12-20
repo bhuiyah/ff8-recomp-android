@@ -264,7 +264,7 @@ void ff8_field_finds(int field, std::vector<FieldFind> &out) {
         if (x == 0 && y == 0) continue;                                             // not placed
         const unsigned c = what(rd<uint16_t>(e + 0x178) + 2u, true);
         const int kind = (c & GIVES) ? FIND_GIVES : (c & CARDS) ? FIND_CARDS : (c & TALKS) ? FIND_TALKS : 0;
-        if (kind) out.push_back({ kind, x, y });
+        if (kind) out.push_back({ kind, x, y, rd<int32_t>(e + 0x198) >> 12, (int)rd<uint16_t>(e + (uint32_t)offsetof(ff8_field_state_other, current_triangle_id)) });
     }
     const unsigned nl = rd<uint8_t>(a.line_count);
     const uint32_t lines = rd<uint32_t>(a.lines);
@@ -279,7 +279,8 @@ void ff8_field_finds(int field, std::vector<FieldFind> &out) {
             if (c & GIVES) { kind = FIND_GIVES; break; }
             if ((c & TALKS) && (s == first + 2 || (c & KEY))) kind = FIND_TALKS;   // the rest are scenes walked into
         }
-        if (kind) out.push_back({ kind, (rd<int16_t>(e + 0x188) + rd<int16_t>(e + 0x18E)) / 2, (rd<int16_t>(e + 0x18A) + rd<int16_t>(e + 0x190)) / 2 });
+        if (kind) out.push_back({ kind, (rd<int16_t>(e + 0x188) + rd<int16_t>(e + 0x18E)) / 2, (rd<int16_t>(e + 0x18A) + rd<int16_t>(e + 0x190)) / 2,
+                                  (rd<int16_t>(e + 0x18C) + rd<int16_t>(e + 0x192)) / 2 });
     }
     if (fresh && logged != field) {
         logged = field;

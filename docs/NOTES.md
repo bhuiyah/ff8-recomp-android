@@ -735,6 +735,28 @@ repository.
   battle_menu_full on, the battle opened in the full view (header, tabs, enemy, party, deck, Close).
   Not tested: the Limit button beside Attack (no Limit was ready).
 
+## 2026-12-20: 0.4.31 -- levels on the area map (FF7Recomp 2.0.62 parity)
+- fieldmap_ff8.cpp: a level = a piece of the walkmesh (.id: flood-fill through the neighbours, 0xFFFF none), with
+  its z range; up is +z (LADDERUP2 ends higher, LADDERDOWN2 lower). Geometry gains "lv" (each shape's level) and
+  "levels"; kind 12 in "s" = a ladder's end (second value 1 up from there, 2 down). The live map gains "lv" (the
+  player's current_triangle_id) and "plv" (each point's level; FF8's live kind 12 in "pts" is still "answers").
+- Ladders (the wiki's numbers, checked on the 2013 field files with an offline reader): 0x25 LADDERUP / 0x26
+  LADDERDOWN push x, y, z, triangle (where the climb ends); 0x27 LADDERUP2 / 0x28 LADDERDOWN2 push x, y, z three
+  times (start, a point on the way, end). Ends on the same level are not marked. 40 fields have ladders
+  (bgmd*, ddtower1, glgate*, crtower*, fhroof1...); most tops are 2-triangle landings (glgateb1: floor z 58..71,
+  landing z 606).
+- Points: saves from SETLINE's z, draw points SET3's z, finds the entity's triangle or the line's z.
+- Views: levels whose heights overlap (120 to spare) are one group (bgroom_1's 14 pieces at z 0..112 are one).
+  Panels and DS view: the player's group as before, the others faint under it; ladder ends only on yours; an exit
+  on another level fainter, with a yellow arrowhead up or down; points on another level faint (people hidden).
+  FF8's DS view has no furniture fill, so FF7's per-group mask lesson has nothing to change here.
+- Thor, slot1 save09 (glgateb1): "75 triangles on 2 levels ... 2 ladder ends"; both views show the ladder at the
+  corridor's end with its up arrow (the landing lies right above it). The climb itself was not tried (walking there
+  by injected pad presses did not get there).
+- The launcher's tabs: "L1" before them and "R1" after, centred (the user: they looked misplaced trailing the tabs).
+- Test saves by field (savemap +0xEC0 module, +0xEC2 field id, decompressed): slot1 save09 glgateb1, save10
+  bgmd3_1, save01 bghall_1, save12 dohtl_1.
+
 ## 2026-12-20: 0.4.30 -- the LOS guard (from FF7Recomp 2.0.61, FF7Recomp PR #157)
 - On some boots ART's free-list large object space (LOS) spans ~[0x10000, 0x30010000) and ff8_en.exe is MAP_FIXED
   at 0x400000 inside it, unknown to ART: past ~3.9 MB of live large arrays (12 KB+; the DS view's HD sheets are

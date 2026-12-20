@@ -1875,6 +1875,7 @@ public class LauncherActivity extends Activity {
         String[] t = tabsOf(page);
         if (t == null || t.length < 4) { tabBar.setVisibility(View.GONE); return; }
         tabBar.setVisibility(View.VISIBLE);
+        tabBar.addView(shoulder("L1"));                   // the shoulder buttons on either side, as FF8's menus show them
         for (int i = 0; i < t.length; i += 2) {
             final String to = t[i];
             Button b = compact(small(t[i + 1], v -> show(to)));
@@ -1885,10 +1886,19 @@ public class LauncherActivity extends Activity {
             helpOf.put(b, t[i + 1] + (on ? "" : ": L1 / R1 switch the tabs"));
             tabBar.addView(b);
         }
-        TextView keys = text("L1  R1", smallScreen ? 12 : 13, DIM);
-        keys.setPadding(dp(10), dp(10), 0, 0);
-        tabBar.addView(keys);
+        tabBar.addView(shoulder("R1"));
         theme(tabBar);
+    }
+
+    /** "L1" / "R1" beside the tabs, centred on them. */
+    private TextView shoulder(String key) {
+        TextView k = text(key, smallScreen ? 13 : 15, DIM);
+        k.setTypeface(Typeface.DEFAULT_BOLD);
+        k.setPadding(dp(key.equals("L1") ? 2 : 10), 0, dp(key.equals("L1") ? 10 : 2), 0);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.gravity = android.view.Gravity.CENTER_VERTICAL;
+        k.setLayoutParams(lp);
+        return k;
     }
 
     private void switchTab(int dir) {

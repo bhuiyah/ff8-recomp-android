@@ -17,6 +17,7 @@
 // Geometry is fetched by the view only when its revision changes (ff8_fieldmap_geometry, JNI);
 // the player's position and the draw points come with every snapshot (ff8_fieldmap_live).
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <condition_variable>
@@ -271,6 +272,9 @@ struct Jsm {
         return false;
     }
 };
+// LADDERUP / LADDERDOWN (x, y, z, triangle: where the climb ends) and LADDERUP2 / LADDERDOWN2
+// (x, y, z three times: the start, a point on the way, the end); up is +z (FF7 too).
+constexpr unsigned OP_LADDERUP = 0x25, OP_LADDERDOWN = 0x26, OP_LADDERUP2 = 0x27, OP_LADDERDOWN2 = 0x28;
 constexpr unsigned OP_SET3 = 0x1E, OP_SETLINE = 0x39, OP_MENUSAVE = 0x12E, OP_SAVEENABLE = 0x12F, OP_SETPLACE = 0x133, OP_DRAWPOINT = 0x137;
 
 // ---- the map ------------------------------------------------------------------------------
@@ -278,9 +282,24 @@ constexpr unsigned OP_SET3 = 0x1E, OP_SETLINE = 0x39, OP_MENUSAVE = 0x12E, OP_SA
 struct FieldMap {
     int field = -1;
     float rx = 1, ry = 0, fx = 0, fy = 1;   // world (x, y) -> map: right and "up" unit vectors
-    struct Draw { int x, z, id; };
+    struct Draw { int x, z, id, lv; };
     std::vector<Draw> draw;                  // draw points, map units; DRAWPOINT's number (0 not known)
     std::vector<std::pair<int, int>> saves;  // save points, map units
+    std::vector<int> save_lv;                // their levels
+    // levels (FF7Recomp 2.0.62): the walkmesh's pieces, triangles joined by their edges, each with its
+    // height range (up is +z). Pieces meet only by a ladder, a jump or a script.
+    std::vector<int> tri_lv;                 // each triangle's level
+    std::vector<std::array<int, 4>> tri;     // each triangle's centre x, y, z (field units) and level
+    std::vector<std::pair<int, int>> levels; // lowest and highest z
+    int level_at(int x, int y, int z) const { // the level under a point: plan distance, the height 4 x
+        int best = -1; long long d = 1LL << 62;
+        for (const auto &t : tri) {
+            const long long k = (long long)(t[0] - x) * (t[0] - x) + (long long)(t[1] - y) * (t[1] - y) + 16LL * (t[2] - z) * (t[2] - z);
+            if (k < d) { d = k; best = t[3]; }
+        }
+        return best;
+    }
+    int level_of_tri(int t) const { return t >= 0 && t < (int)tri_lv.size() ? tri_lv[t] : -1; }
     std::string geo;                         // the shapes, JSON
 };
 
@@ -350,6 +369,34 @@ bool build(int fid, FieldMap &m) {
 
     m = FieldMap{};
     m.field = fid;
+    {   // levels: flood-fill through the neighbours (0xFFFF: none)
+        const size_t acc0 = 4 + 24ull * ntri;
+        auto s16 = [&](size_t o) { int16_t v; memcpy(&v, &id[o], 2); return (int)v; };
+        m.tri_lv.assign(ntri, -1);
+        for (unsigned t0 = 0; t0 < ntri; t0++) {
+            if (m.tri_lv[t0] >= 0) continue;
+            const int L = (int)m.levels.size();
+            std::vector<unsigned> st{t0};
+            m.tri_lv[t0] = L;
+            int lo = 1 << 30, hi = -(1 << 30);
+            while (!st.empty()) {
+                const unsigned t = st.back(); st.pop_back();
+                for (unsigned k = 0; k < 3; k++) {
+                    const int z = s16(4 + 24 * t + 8 * k + 4);
+                    lo = std::min(lo, z); hi = std::max(hi, z);
+                    uint16_t a; memcpy(&a, &id[acc0 + 6 * t + 2 * k], 2);
+                    if (a < ntri && m.tri_lv[a] < 0) { m.tri_lv[a] = L; st.push_back(a); }
+                }
+            }
+            m.levels.push_back({lo, hi});
+        }
+        for (unsigned t = 0; t < ntri; t++) {
+            const size_t v = 4 + 24 * t;
+            m.tri.push_back({ (s16(v) + s16(v + 8) + s16(v + 16)) / 3, (s16(v + 2) + s16(v + 10) + s16(v + 18)) / 3,
+                              (s16(v + 4) + s16(v + 12) + s16(v + 20)) / 3, m.tri_lv[t] });
+        }
+    }
+    std::vector<int> slv;   // each shape's level, in the order of "s"
     // the camera: map "right" is its x axis on the ground, "up" the way it looks
     if (ca.size() >= 18) {
         int16_t v[9]; memcpy(v, ca.data(), 18);
@@ -381,6 +428,7 @@ bool build(int fid, FieldMap &m) {
         vert(t, 0, x0, y0); vert(t, 1, x1, y1); vert(t, 2, x2, y2);
         snprintf(b, sizeof b, "%s[0,0,%d,%d,%d,%d,%d,%d]", first ? "" : ",", X(x0, y0), Z(x0, y0), X(x1, y1), Z(x1, y1), X(x2, y2), Z(x2, y2));
         g += b; first = false;
+        slv.push_back(m.tri_lv[t]);
     }
     // walls: kind 9, the walkmesh's outer edges (no neighbour across them)
     const size_t acc = 4 + 24ull * ntri;
@@ -392,6 +440,7 @@ bool build(int fid, FieldMap &m) {
             vert(t, k, xa, ya); vert(t, (k + 1) % 3, xb, yb);
             snprintf(b, sizeof b, ",[9,0,%d,%d,%d,%d]", X(xa, ya), Z(xa, ya), X(xb, yb), Z(xb, yb));
             g += b;
+            slv.push_back(m.tri_lv[t]);
         }
     // exits: kind 8, the gateway's line, labelled with where it leads
     int exits = 0;
@@ -409,6 +458,7 @@ bool build(int fid, FieldMap &m) {
             else labels.push_back(lab);
             snprintf(b, sizeof b, ",[8,0,%d,%d,%d,%d,\"%s\"]", X(v[0], v[1]), Z(v[0], v[1]), X(v[3], v[4]), Z(v[3], v[4]), json_esc(lab).c_str());
             g += b; exits++;
+            slv.push_back(m.level_at((v[0] + v[3]) / 2, (v[1] + v[4]) / 2, (v[2] + v[5]) / 2));
         }
     }
     // save points (lines with SAVEENABLE / MENUSAVE: their midpoint) and draw points (others)
@@ -421,25 +471,70 @@ bool build(int fid, FieldMap &m) {
                 if ((Jsm::has(s, OP_SAVEENABLE) || Jsm::has(s, OP_MENUSAVE)) && Jsm::pushed_before(s, OP_SETLINE, 6, l)) {
                     const int mx = (l[0] + l[3]) / 2, my = (l[1] + l[4]) / 2;
                     m.saves.push_back({ X(mx, my), Z(mx, my) });
+                    m.save_lv.push_back(m.level_at(mx, my, (l[2] + l[5]) / 2));
                 }
             } else if (i >= j.lines + j.doors + j.bgs) {   // an other entity: placed by SET3 x, y, z
                 int p[3];
                 if (Jsm::has(s, OP_DRAWPOINT) && Jsm::pushed_before(s, OP_SET3, 3, p)) {
                     int no;
                     if (!Jsm::pushed_before(s, OP_DRAWPOINT, 1, &no)) no = 0;
-                    m.draw.push_back({ X(p[0], p[1]), Z(p[0], p[1]), no });
+                    m.draw.push_back({ X(p[0], p[1]), Z(p[0], p[1]), no, m.level_at(p[0], p[1], p[2]) });
                 }
             }
         }
     }
-    for (const auto &sv : m.saves) {   // kind 7 too, as FF7 and FF9 send them (the shared table)
-        snprintf(b, sizeof b, ",[7,0,%d,%d,0,0]", sv.first, sv.second);
+    for (size_t i = 0; i < m.saves.size(); i++) {   // kind 7 too, as FF7 and FF9 send them (the shared table)
+        snprintf(b, sizeof b, ",[7,0,%d,%d,0,0]", m.saves[i].first, m.saves[i].second);
         g += b;
+        slv.push_back(m.save_lv[i]);
     }
+    // ladders: kind 12 at each end on its level, the second value the way it goes from there (1 up,
+    // 2 down). LADDERUP2 / LADDERDOWN2 give both ends; LADDERUP / LADDERDOWN only where it ends.
+    int ladder_ends = 0;
+    if (!j.ent.empty()) {
+        std::vector<std::array<int, 4>> ends;   // map x, map z, level, way
+        auto add = [&](int x, int y, int lv, int way) {
+            const int mx = X(x, y), mz = Z(x, y);
+            for (const auto &e : ends) if (e[2] == lv && std::abs(e[0] - mx) < 80 && std::abs(e[1] - mz) < 80) return;
+            ends.push_back({ mx, mz, lv, way });
+        };
+        for (const auto &s : j.ent) {
+            std::vector<int> st;
+            for (uint32_t w : s) {
+                const unsigned k = Jsm::op(w);
+                if (k == 0x07) { st.push_back(Jsm::param(w)); continue; }
+                if (k == 0x01 && Jsm::param(w) == 5 && !st.empty()) { st.back() = -st.back(); continue; }
+                if ((k == OP_LADDERUP2 || k == OP_LADDERDOWN2) && st.size() >= 9) {
+                    const int *q = &st[st.size() - 9];
+                    const int a = m.level_at(q[0], q[1], q[2]), e = m.level_at(q[6], q[7], q[8]);
+                    if (a != e && a >= 0 && e >= 0) {
+                        add(q[0], q[1], a, q[8] > q[2] ? 1 : 2);
+                        add(q[6], q[7], e, q[8] > q[2] ? 2 : 1);
+                    }
+                } else if ((k == OP_LADDERUP || k == OP_LADDERDOWN) && st.size() >= 4) {
+                    const int *q = &st[st.size() - 4];
+                    const int lv = m.level_of_tri(q[3]) >= 0 ? m.level_of_tri(q[3]) : m.level_at(q[0], q[1], q[2]);
+                    if (lv >= 0) add(q[0], q[1], lv, k == OP_LADDERUP ? 2 : 1);   // the top of a climb up goes down from there
+                }
+                st.clear();
+            }
+        }
+        for (const auto &e : ends) {
+            snprintf(b, sizeof b, ",[12,%d,%d,%d,0,0]", e[3], e[0], e[1]);
+            g += b;
+            slv.push_back(e[2]);
+        }
+        ladder_ends = (int)ends.size();
+    }
+    // each shape's level (-1: none), and the levels' height ranges (up is +z)
+    g += "],\"lv\":[";
+    for (size_t i = 0; i < slv.size(); i++) { snprintf(b, sizeof b, "%s%d", i ? "," : "", slv[i]); g += b; }
+    g += "],\"levels\":[";
+    for (size_t i = 0; i < m.levels.size(); i++) { snprintf(b, sizeof b, "%s[%d,%d]", i ? "," : "", m.levels[i].first, m.levels[i].second); g += b; }
     g += "]}";
     m.geo = std::move(g);
-    std::fprintf(stderr, "[fieldmap] %d %s (%s): %u triangles, %d exits, %zu save points, %zu draw points, camera right (%.2f, %.2f) up (%.2f, %.2f)\n",
-                 fid, name.c_str(), place.c_str(), ntri, exits, m.saves.size(), m.draw.size(), m.rx, m.ry, m.fx, m.fy);
+    std::fprintf(stderr, "[fieldmap] %d %s (%s): %u triangles on %zu levels, %d exits, %zu save points, %zu draw points, %d ladder ends, camera right (%.2f, %.2f) up (%.2f, %.2f)\n",
+                 fid, name.c_str(), place.c_str(), ntri, m.levels.size(), exits, m.saves.size(), m.draw.size(), ladder_ends, m.rx, m.ry, m.fx, m.fy);
     return true;
 }
 
@@ -510,6 +605,8 @@ std::string ff8_fieldmap_live(bool on_field) {
             if (deg < 0) deg += 360;
             snprintf(b, sizeof b, ",\"p\":[%d,%d,%d]", X(x, y), Z(x, y), deg);
             j += b;
+            const int lv = g_map.level_of_tri(o[pc].current_triangle_id);   // the level the player is on
+            if (lv >= 0) { snprintf(b, sizeof b, ",\"lv\":%d", lv); j += b; }
             static int logged = -1;
             if (logged != fid) {
                 logged = fid;
@@ -519,13 +616,17 @@ std::string ff8_fieldmap_live(bool on_field) {
     }
     j += ",\"pts\":[";
     bool first = true;
-    for (const auto &s : g_map.saves) {
-        snprintf(b, sizeof b, "%s[7,%d,%d]", first ? "" : ",", s.first, s.second);
+    std::string plv;   // each point's level, parallel to pts
+    auto lvof = [&](int lv) { snprintf(b, sizeof b, "%s%d", plv.empty() ? "" : ",", lv); plv += b; };
+    for (size_t i = 0; i < g_map.saves.size(); i++) {
+        snprintf(b, sizeof b, "%s[7,%d,%d]", first ? "" : ",", g_map.saves[i].first, g_map.saves[i].second);
         j += b; first = false;
+        lvof(g_map.save_lv[i]);
     }
     for (const auto &d : g_map.draw) {
         snprintf(b, sizeof b, "%s[6,%d,%d,%d]", first ? "" : ",", d.x, d.z, ff8_draw_point_empty(d.id) ? 1 : 0);
         j += b; first = false;
+        lvof(d.lv);
     }
     // what the field's scripts say can be found, played or talked to now (fieldfinds_ff8.cpp):
     // 10 gives something, 11 a card player, 12 answers; a draw or save point's own entity answers
@@ -543,7 +644,8 @@ std::string ff8_fieldmap_live(bool on_field) {
         if (on) continue;
         snprintf(b, sizeof b, "%s[%d,%d,%d]", first ? "" : ",", 9 + f.kind, x, z);
         j += b; first = false;
+        lvof(f.tri >= 0 ? g_map.level_of_tri(f.tri) : g_map.level_at(f.x, f.y, f.z));
     }
-    j += "]},";
+    j += "],\"plv\":[" + plv + "]},";
     return j;
 }

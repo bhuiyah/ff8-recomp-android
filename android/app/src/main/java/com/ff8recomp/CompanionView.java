@@ -1010,12 +1010,36 @@ public class CompanionView extends View {
     // has the player p:[x, z, degrees] and pts:[[kind, x, z, state]]: 6 draw point (state 1: empty), 7 save
     // point, 10 something to find, 11 a card player, 12 something else that answers.
     // Map units: +x right, +z up (the field camera's view, turned flat).
+    // Levels (FF7Recomp 2.0.62): "lv" gives each shape's level, "levels" their heights (the walkmesh's
+    // pieces, which meet only by ladders, jumps or scripts), and shapes of kind 12 are a ladder's end
+    // (the second value: 1 it goes up from there, 2 down). Levels whose heights overlap (120 units to
+    // spare) are one group. The live "lv" is the player's level, "plv" each point's. The player's
+    // group is drawn as always, the others faint under it.
     private static native String nativeMap();
     private int fmRev = -1;
     JSONObject fmGeo;                                   // these without "private" are read by DsView too
     final android.graphics.Path fmFloor = new android.graphics.Path();
     private final android.graphics.Path fmScreen = new android.graphics.Path();
     float[] fmWalls = new float[0];
+    final List<android.graphics.Path> fmFloors = new ArrayList<>();   // each group's floor
+    final List<float[]> fmWallsOf = new ArrayList<>();                // each group's walls
+    final List<Integer> fmExitGroup = new ArrayList<>();
+    final List<float[]> fmLadders = new ArrayList<>();                // x, z, way (1 up, 2 down), group
+    int fmGroups = 1;
+    private int[] fmLevelGroup = new int[0];
+    private float[] fmGroupMid = { 0 };
+    int fmMe = -1;                                                    // the player's group, -1 not known or one group
+    /** Group g against the player's: 1 above, -1 below, 0 the same or not known. */
+    int fmAbove(int g) {
+        if (fmMe < 0 || g < 0 || g == fmMe || g >= fmGroupMid.length || fmMe >= fmGroupMid.length) return 0;
+        return fmGroupMid[g] > fmGroupMid[fmMe] ? 1 : -1;
+    }
+    /** The group of live point i (the snapshot's map.plv), -1 not known. */
+    int fmPointGroup(JSONObject m, int i) {
+        JSONArray pl = m == null ? null : m.optJSONArray("plv");
+        int lv = pl == null ? -1 : pl.optInt(i, -1);
+        return lv >= 0 && lv < fmLevelGroup.length ? fmLevelGroup[lv] : -1;
+    }
     private float[] fmWallsScr = new float[0];
     final List<float[]> fmExits = new ArrayList<>();
     final List<String> fmExitLabels = new ArrayList<>();
@@ -1040,6 +1064,8 @@ public class CompanionView extends View {
             try { loadFieldMap(new JSONObject(nativeMap())); } catch (Throwable e) { fmGeo = null; }
         }
         JSONArray p = m.optJSONArray("p");
+        int lv = m.optInt("lv", -1);                    // kept while the menu hides the player
+        if (lv >= 0) fmMe = fmGroups > 1 && lv < fmLevelGroup.length ? fmLevelGroup[lv] : -1;
         if (p != null && p.length() >= 3) {
             fmTx = p.optInt(0); fmTz = p.optInt(1); fmDeg = p.optInt(2);
             if (!fmHavePlayer) { fmPx = fmTx; fmPz = fmTz; }
@@ -1051,30 +1077,67 @@ public class CompanionView extends View {
         JSONArray s = g.optJSONArray("s");
         if (s == null || s.length() == 0) { fmGeo = null; return; }
         fmFloor.reset();
-        fmExits.clear(); fmExitLabels.clear();
+        fmExits.clear(); fmExitLabels.clear(); fmExitGroup.clear(); fmLadders.clear(); fmFloors.clear(); fmWallsOf.clear();
         List<Float> walls = new ArrayList<>();
+        // levels into groups: height ranges that overlap, with 120 units to spare
+        JSONArray lvs = g.optJSONArray("levels"), lvOf = g.optJSONArray("lv");
+        int nl = lvs == null ? 0 : lvs.length();
+        int[] grp = new int[nl];
+        float[][] rg = new float[nl][2];
+        for (int i = 0; i < nl; i++) { JSONArray r2 = lvs.optJSONArray(i); rg[i][0] = r2 == null ? 0 : r2.optInt(0); rg[i][1] = r2 == null ? 0 : r2.optInt(1); grp[i] = i; }
+        for (boolean ch = true; ch; ) {
+            ch = false;
+            for (int i = 0; i < nl; i++) for (int j = 0; j < nl; j++)
+                if (grp[i] != grp[j] && rg[i][0] - 120 <= rg[j][1] && rg[j][0] - 120 <= rg[i][1]) {
+                    int a = Math.min(grp[i], grp[j]), b2 = Math.max(grp[i], grp[j]);
+                    for (int k = 0; k < nl; k++) if (grp[k] == b2) grp[k] = a;
+                    ch = true;
+                }
+        }
+        java.util.Map<Integer, Integer> num = new java.util.HashMap<>();
+        for (int i = 0; i < nl; i++) { Integer n = num.get(grp[i]); if (n == null) num.put(grp[i], n = num.size()); grp[i] = n; }
+        fmGroups = Math.max(1, num.size());
+        fmGroupMid = new float[fmGroups];
+        float[] glo = new float[fmGroups], ghi = new float[fmGroups];
+        java.util.Arrays.fill(glo, Float.MAX_VALUE); java.util.Arrays.fill(ghi, -Float.MAX_VALUE);
+        for (int i = 0; i < nl; i++) { glo[grp[i]] = Math.min(glo[grp[i]], rg[i][0]); ghi[grp[i]] = Math.max(ghi[grp[i]], rg[i][1]); }
+        for (int k = 0; k < fmGroups && nl > 0; k++) fmGroupMid[k] = (glo[k] + ghi[k]) / 2;
+        fmLevelGroup = grp;
+        fmMe = -1;
+        List<List<Float>> wallsG = new ArrayList<>();
+        for (int k = 0; k < fmGroups; k++) { fmFloors.add(new android.graphics.Path()); wallsG.add(new ArrayList<>()); }
         float ax = 1e9f, bx = -1e9f, az = 1e9f, bz = -1e9f;
         for (int i = 0; i < s.length(); i++) {
             JSONArray e = s.optJSONArray(i);
             if (e == null) continue;
-            int kind = e.optInt(0);
+            int kind = e.optInt(0), lv = lvOf == null ? -1 : lvOf.optInt(i, -1), gr = lv >= 0 && lv < nl ? grp[lv] : -1;
             if (kind == 0 && e.length() >= 8) {
+                android.graphics.Path fp = fmFloors.get(Math.max(0, gr));
                 for (int k = 0; k < 3; k++) {
                     float x = e.optInt(2 + 2 * k), z = e.optInt(3 + 2 * k);
-                    if (k == 0) fmFloor.moveTo(x, -z); else fmFloor.lineTo(x, -z);
+                    if (k == 0) { fmFloor.moveTo(x, -z); fp.moveTo(x, -z); } else { fmFloor.lineTo(x, -z); fp.lineTo(x, -z); }
                     ax = Math.min(ax, x); bx = Math.max(bx, x); az = Math.min(az, z); bz = Math.max(bz, z);
                 }
                 fmFloor.close();
+                fp.close();
             } else if (kind == 9 && e.length() >= 6) {
-                for (int k = 2; k < 6; k++) walls.add((float) e.optInt(k));
+                for (int k = 2; k < 6; k++) { walls.add((float) e.optInt(k)); wallsG.get(Math.max(0, gr)).add((float) e.optInt(k)); }
             } else if (kind == 8 && e.length() >= 6) {
                 fmExits.add(new float[] { e.optInt(2), e.optInt(3), e.optInt(4), e.optInt(5) });
                 fmExitLabels.add(e.length() > 6 ? e.optString(6) : "");
+                fmExitGroup.add(gr);
+            } else if (kind == 12 && e.length() >= 4) {
+                fmLadders.add(new float[] { e.optInt(2), e.optInt(3), e.optInt(1), gr });
             }
         }
         if (ax > bx) { fmGeo = null; return; }
         fmWalls = new float[walls.size()];
         for (int i = 0; i < fmWalls.length; i++) fmWalls[i] = walls.get(i);
+        for (List<Float> wg : wallsG) {
+            float[] a = new float[wg.size()];
+            for (int i = 0; i < a.length; i++) a[i] = wg.get(i);
+            fmWallsOf.add(a);
+        }
         fmWallsScr = new float[fmWalls.length];
         float pad = Math.max(bx - ax, bz - az) * 0.08f + 80;
         fmMinX = ax - pad; fmMaxX = bx + pad; fmMinZ = az - pad; fmMaxZ = bz + pad;
@@ -1084,6 +1147,32 @@ public class CompanionView extends View {
         fmRoomAt = System.nanoTime();
         fmTrailN = 0;
         fmHavePlayer = false;
+    }
+
+    /** A small yellow arrowhead: up a level (or down). */
+    private void drawStep(Canvas c, float x, float y, float u, boolean up) {
+        android.graphics.Path t = new android.graphics.Path();
+        float h = up ? -7 * u : 7 * u;
+        t.moveTo(x, y + h); t.lineTo(x + 8 * u, y - h); t.lineTo(x - 8 * u, y - h); t.close();
+        fill.setShader(null);
+        fill.setColor(0xFFFFE85A);
+        c.drawPath(t, fill);
+        stroke.setStrokeWidth(1.5f * u);
+        stroke.setColor(0xFF281C00);
+        c.drawPath(t, stroke);
+    }
+
+    /** A ladder's end: gold rails and rungs, with the way it goes (1 up, 2 down). */
+    private void drawLadderIcon(Canvas c, float X, float Y, float u, int way, float alpha) {
+        int al = (int) (255 * alpha);
+        fill.setShader(null);
+        fill.setColor(Color.argb(al, 60, 40, 8));
+        c.drawRoundRect(new RectF(X - 10 * u, Y - 14 * u, X + 10 * u, Y + 14 * u), 4 * u, 4 * u, fill);
+        fill.setColor(Color.argb(al, 245, 200, 74));
+        c.drawRect(X - 7 * u, Y - 12 * u, X - 4 * u, Y + 12 * u, fill);
+        c.drawRect(X + 4 * u, Y - 12 * u, X + 7 * u, Y + 12 * u, fill);
+        for (int k = -1; k <= 2; k++) c.drawRect(X - 5 * u, Y + (k * 7 - 4) * u, X + 5 * u, Y + (k * 7 - 2) * u, fill);
+        if (way != 0) drawStep(c, X, way == 1 ? Y - 24 * u : Y + 24 * u, u, way == 1);
     }
 
     private void drawFieldMap(Canvas c, RectF in, float u) {
@@ -1114,28 +1203,43 @@ public class CompanionView extends View {
         // floor: one path, so the triangles' shared edges leave no seams
         fmMatrix.setScale(sc, sc);
         fmMatrix.postTranslate(ox, oz);
-        fmFloor.transform(fmMatrix, fmScreen);
-        fill.setShader(null);
-        fill.setColor(Color.argb((int) (235 * fade), 0x7A, 0x46, 0x1E));
-        c.drawPath(fmScreen, fill);
-        // walls: the walkmesh's outer edges
-        for (int i = 0; i + 1 < fmWalls.length; i += 2) { fmWallsScr[i] = ox + fmWalls[i] * sc; fmWallsScr[i + 1] = oz - fmWalls[i + 1] * sc; }
+        // levels: the other floors faint and under yours, yours as always; walls the walkmesh's outer edges
+        final int me = fmGroups > 1 ? fmMe : -1;
         stroke.setStyle(Paint.Style.STROKE);
         stroke.setStrokeCap(Paint.Cap.ROUND);
-        stroke.setStrokeWidth(3 * u);
-        stroke.setColor(Color.argb((int) (230 * fade), 0xFF, 0xD9, 0xA8));
-        c.drawLines(fmWallsScr, stroke);
+        for (int pass = 0; pass < 2; pass++) for (int g = 0; g < fmFloors.size(); g++) {
+            boolean mine = me < 0 || g == me;
+            if (mine != (pass == 1)) continue;
+            fmFloors.get(g).transform(fmMatrix, fmScreen);
+            fill.setShader(null);
+            fill.setColor(mine ? Color.argb((int) (235 * fade), 0x7A, 0x46, 0x1E) : Color.argb((int) (150 * fade), 0x3C, 0x24, 0x10));
+            c.drawPath(fmScreen, fill);
+            float[] wl = fmWallsOf.get(g);
+            if (fmWallsScr.length < wl.length) fmWallsScr = new float[wl.length];
+            for (int i = 0; i + 1 < wl.length; i += 2) { fmWallsScr[i] = ox + wl[i] * sc; fmWallsScr[i + 1] = oz - wl[i + 1] * sc; }
+            stroke.setStrokeWidth((mine ? 3 : 2) * u);
+            stroke.setColor(Color.argb((int) ((mine ? 230 : 80) * fade), 0xFF, 0xD9, 0xA8));
+            c.drawLines(fmWallsScr, 0, wl.length, stroke);
+        }
         // exits: breathing cyan gates, labelled with where they lead
         float br = 0.6f + 0.4f * (float) Math.sin(T * 2.5);
         for (int i = 0; i < fmExits.size(); i++) {
             float[] e = fmExits.get(i);
             float x1 = ox + e[0] * sc, y1 = oz - e[1] * sc, x2 = ox + e[2] * sc, y2 = oz - e[3] * sc;
+            int way = fmAbove(fmExitGroup.get(i));
+            float ef = way != 0 ? fade * 0.45f : fade;   // on another level: fainter, with the way to it
             stroke.setStrokeWidth(14 * u);
-            stroke.setColor(Color.argb((int) (90 * br * fade), 0x60, 0xE0, 0xFF));
+            stroke.setColor(Color.argb((int) (90 * br * ef), 0x60, 0xE0, 0xFF));
             c.drawLine(x1, y1, x2, y2, stroke);
             stroke.setStrokeWidth(5 * u);
-            stroke.setColor(Color.argb((int) (255 * fade), 0x80, 0xEC, 0xFF));
+            stroke.setColor(Color.argb((int) (255 * ef), 0x80, 0xEC, 0xFF));
             c.drawLine(x1, y1, x2, y2, stroke);
+            if (way != 0) drawStep(c, (x1 + x2) / 2, (y1 + y2) / 2 - 20 * u, u, way > 0);
+        }
+        // ladder ends on your level, with the way they go
+        for (float[] l : fmLadders) {
+            if (me >= 0 && (int) l[3] != me) continue;
+            drawLadderIcon(c, ox + l[0] * sc, oz - l[1] * sc, u, (int) l[2], fade);
         }
         // the labels after the gates, so no gate covers one; kept inside the panel
         for (int i = 0; i < fmExits.size(); i++) {
@@ -1160,6 +1264,7 @@ public class CompanionView extends View {
         for (int i = 0; pts != null && i < pts.length(); i++) {
             JSONArray q = pts.optJSONArray(i);
             if (q == null || q.optInt(0) != 12) continue;
+            if (fmAbove(fmPointGroup(m, i)) != 0) continue;   // people on another level: not shown
             anyTalk = true;
             float X = ox + q.optInt(1) * sc, Y = oz - q.optInt(2) * sc;
             fill.setColor(0xE6FFF3E0);
@@ -1173,6 +1278,9 @@ public class CompanionView extends View {
             if (q == null) continue;
             int kind = q.optInt(0);
             float X = ox + q.optInt(1) * sc, Y = oz - q.optInt(2) * sc;
+            boolean elsewhere = fmAbove(fmPointGroup(m, i)) != 0;   // on another level: faint
+            if (elsewhere && kind == 12) continue;
+            if (elsewhere) c.saveLayerAlpha(X - 60 * u, Y - 60 * u, X + 60 * u, Y + 60 * u, 90);
             float ph = (T * 0.8f + i * 0.31f) % 1f;
             if (kind == 10) {          // something to find: a gold dot with a glow
                 anyFind = true;
@@ -1220,6 +1328,7 @@ public class CompanionView extends View {
                 fill.setColor(0xFFE8F4FF);
                 c.drawCircle(X, Y, 5 * u, fill);
             }
+            if (elsewhere) c.restore();
         }
         // the player: trail, facing cone, pulsing ring
         if (fmHavePlayer) {

@@ -381,14 +381,25 @@ final class DsView {
         c.clipRect(0, 130, in.right + 10, 958);
         matrix.setScale(sc, sc);
         matrix.postTranslate(ox, oz);
-        v.fmFloor.transform(matrix, screen);
-        fill.setColor(0xE0FAE8BA);                       // pale, as if cut out and laid on the cloth
-        c.drawPath(screen, fill);
-        if (walls.length != v.fmWalls.length) walls = new float[v.fmWalls.length];
-        for (int i = 0; i + 1 < walls.length; i += 2) { walls[i] = ox + v.fmWalls[i] * sc; walls[i + 1] = oz - v.fmWalls[i + 1] * sc; }
-        line.setColor(0xFF3A1C08);
-        line.setStrokeWidth(5);
-        c.drawLines(walls, line);
+        // levels (FF7Recomp 2.0.62): the floors above and below yours faint and under it, yours as always
+        final int me = v.fmGroups > 1 ? v.fmMe : -1;
+        for (int pass = 0; pass < 2; pass++) for (int g = 0; g < v.fmFloors.size(); g++) {
+            boolean mine = me < 0 || g == me;
+            if (mine != (pass == 1)) continue;
+            v.fmFloors.get(g).transform(matrix, screen);
+            fill.setColor(mine ? 0xE0FAE8BA : 0x48FAE8BA);   // pale, as if cut out and laid on the cloth
+            c.drawPath(screen, fill);
+            float[] wl = v.fmWallsOf.get(g);
+            if (walls.length < wl.length) walls = new float[wl.length];
+            for (int i = 0; i + 1 < wl.length; i += 2) { walls[i] = ox + wl[i] * sc; walls[i + 1] = oz - wl[i + 1] * sc; }
+            line.setColor(mine ? 0xFF3A1C08 : 0x663A1C08);
+            line.setStrokeWidth(mine ? 5 : 3);
+            c.drawLines(walls, 0, wl.length, line);
+        }
+        for (float[] l : v.fmLadders) {                   // ladder ends on your level, with the way they go
+            if (me >= 0 && (int) l[3] != me) continue;
+            ladder(ox + l[0] * sc, oz - l[1] * sc, (int) l[2]);
+        }
 
         float T = (now % 1_000_000_000_000L) / 1e9f;
         List<RectF> taken = new ArrayList<>();
@@ -400,6 +411,8 @@ final class DsView {
             JSONArray q = pts.optJSONArray(i);
             if (q == null) continue;
             float x = ox + q.optInt(1) * sc, y = oz - q.optInt(2) * sc, glow = 0.5f + 0.5f * (float) Math.sin(T * 2.4 + i);
+            boolean elsewhere = v.fmAbove(v.fmPointGroup(m, i)) != 0;   // on another level: faint
+            if (elsewhere) c.saveLayerAlpha(x - 60, y - 60, x + 60, y + 60, 90);
             switch (q.optInt(0)) {
             case 6: drawPoint(x, y, q.optInt(3) == 1, glow); break;
             case 7: savePoint(x, y, glow); break;
@@ -413,8 +426,11 @@ final class DsView {
                 cardAt(DsArt.BACK, false, x - 21, y - 27, 54, 1);
                 c.restore();
                 break;
-            default: continue;                           // people without a game or a gift: they are on the top screen
+            default:                                     // people without a game or a gift: they are on the top screen
+                if (elsewhere) c.restore();
+                continue;
             }
+            if (elsewhere) c.restore();
             taken.add(new RectF(x - 30, y - 30, x + 30, y + 30));
         }
         float cx = ox + (v.fmMinX + v.fmMaxX) / 2 * sc, cy = oz - (v.fmMinZ + v.fmMaxZ) / 2 * sc;
@@ -426,7 +442,10 @@ final class DsView {
             if (n < 0.01f) { nx = mx - cx; ny = my - cy; n = Math.max(0.01f, (float) Math.hypot(nx, ny)); }
             nx /= n; ny /= n;
             if (!outward(mx, my, nx, ny, cx, cy, ox, oz, sc)) { nx = -nx; ny = -ny; }
+            int way = v.fmAbove(i < v.fmExitGroup.size() ? v.fmExitGroup.get(i) : -1);
+            if (way != 0) c.saveLayerAlpha(mx - 60, my - 60, mx + 60, my + 60, 120);   // an exit on another level: fainter
             arrow(mx, my, (float) Math.toDegrees(Math.atan2(ny, nx)));
+            if (way != 0) { c.restore(); step(mx + 34, my - 30, way > 0); }      // with the way to it
             taken.add(new RectF(mx - 30, my - 30, mx + 30, my + 30));
             names.add(new float[] { mx, my, i });
         }
@@ -451,6 +470,27 @@ final class DsView {
         }
         c.restore();
         v.postInvalidateDelayed(33);
+    }
+
+    /** A small yellow arrowhead: up a level (or down). */
+    private void step(float x, float y, boolean up) {
+        Path t = new Path();
+        float h = up ? -13 : 13;
+        t.moveTo(x, y + h); t.lineTo(x + 15, y - h); t.lineTo(x - 15, y - h); t.close();
+        fill.setColor(0xFFFFE85A);
+        c.drawPath(t, fill);
+        line.setColor(0xFF281C00);
+        line.setStrokeWidth(3);
+        c.drawPath(t, line);
+    }
+
+    /** A ladder's end on the plan: dark rails and rungs, and the way it goes (1 up, 2 down). */
+    private void ladder(float x, float y, int way) {
+        fill.setColor(0xFF3A1C08);
+        c.drawRect(x - 14, y - 24, x - 8, y + 24, fill);
+        c.drawRect(x + 8, y - 24, x + 14, y + 24, fill);
+        for (int k = 0; k < 4; k++) c.drawRect(x - 9, y - 20 + k * 13, x + 9, y - 15 + k * 13, fill);
+        if (way != 0) step(x, way == 1 ? y - 44 : y + 44, way == 1);
     }
 
     /** Whether an exit's way out lies along its line's normal: the side with less floor, else the one away from the middle. */
