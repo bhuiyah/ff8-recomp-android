@@ -93,7 +93,7 @@ final class Reports {
         try (ZipOutputStream z = new ZipOutputStream(new java.io.FileOutputStream(zip))) {
             put(z, "report.txt", summary(c).getBytes(StandardCharsets.UTF_8));
             for (String p : new String[] { "ff8.log", "ff8.prev.log", "build.log", "boosters.txt", "env.txt", "quickboot.txt",
-                                           "companion.txt", "display.txt", "mods/profile.xml", "game/FFNx.log", "game/APP.LOG", "game/FFNx.toml",
+                                           "companion.txt", "display.txt", "losguard.txt", "mods/profile.xml", "game/FFNx.log", "game/APP.LOG", "game/FFNx.toml",
                                            "steam/steam.log", "steam/steam.prev.log", "chocobo.log" }) {   // chocobo.log: Chocobo World (#28)
                 File f = p.startsWith("mods/") ? new File(Storage.modsRoot(c), p) : new File(root, p);
                 if (f.isFile()) putFile(z, "logs/" + p.replace('/', '_'), f, MAX_LOG);

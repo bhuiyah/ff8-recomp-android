@@ -735,6 +735,17 @@ repository.
   battle_menu_full on, the battle opened in the full view (header, tabs, enemy, party, deck, Close).
   Not tested: the Limit button beside Attack (no Limit was ready).
 
+## 2026-12-20: 0.4.30 -- the LOS guard (from FF7Recomp 2.0.61, FF7Recomp PR #157)
+- On some boots ART's free-list large object space (LOS) spans ~[0x10000, 0x30010000) and ff8_en.exe is MAP_FIXED
+  at 0x400000 inside it, unknown to ART: past ~3.9 MB of live large arrays (12 KB+; the DS view's HD sheets are
+  4 MB each) Java arrays land in the exe's .data and the two overwrite each other (random game crashes, arrays of
+  length 0, Scudo "corrupted chunk header"). FF7Recomp docs/LOS_GUARD.md has the analysis.
+- LosGuard.java, first thing in GameActivity / CompanionHostActivity.onCreate: one byte[] held for the process,
+  from the LOS's top past the exe. FF8's exe spans 0x23A0000 (ff8.log "[pe]"), so 40 MiB (FF7: 16). Status in
+  files/losguard.txt (in Report a problem). env.txt: FF7_LOS_GUARD=0 off, FF7_TEST_LOS_FILL_MB=N, FF7_TEST_LOS_AT_BOTTOM=1.
+- Thor, LOS elsewhere on that boot (0x75eac000-...), so with FF7_TEST_LOS_AT_BOTTOM=1 and 48 MB of fill:
+  guard on 0 of 192 arrays inside the exe's range, off 141 of 192. Without the test switch: "not needed".
+
 ## 2026-12-20: 0.4.29 -- rumble (GitHub #36), GF portraits framed on their faces
 - FF8 had no rumble: FFNx's src/ff8/vibration.cpp is in FF8_LATER (it also reworks the Config and pause menus with
   pointers into FFNx's memory), and the app's rumble.cpp watches FF7's memory. src/ffnx_port/vibration_ff8.cpp is
