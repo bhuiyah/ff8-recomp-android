@@ -69,6 +69,7 @@ int64_t now_ms() {
 
 }  // namespace
 
+extern "C" int ff8_bm_covers() __attribute__((weak));   // battle_menu_ff8.cpp
 extern "C" void ff7_companion_battle_menu_shown() { g_bm_seen_ms.store(now_ms()); }
 extern "C" void ff8_companion_battle_status_hidden() { g_status_seen_ms.store(now_ms()); }
 
@@ -239,6 +240,9 @@ void ffnx_companion_frame_begin() {
     g_drop = false;
     g_hiding = !g_active && m && m->driver_mode == MODE_BATTLE && now_ms() - g_bm_seen_ms.load() < 500;
     g_hiding_status = !g_active && !g_hiding && m && m->driver_mode == MODE_BATTLE && now_ms() - g_status_seen_ms.load() < 500;
+    // The bottom screen's menu is on (it hid the status list lately) and the game's menu has just come to
+    // something it draws: all the windows go now, before CompanionView's next snapshot says so (GitHub #38).
+    if (g_hiding_status && ff8 && ff8_bm_covers && ff8_bm_covers()) { g_hiding = true; g_hiding_status = false; }
     if (g_hiding || g_hiding_status) {
         if (!bgfx::isValid(g_drop_fb)) g_drop_fb = bgfx::createFrameBuffer(8, 8, bgfx::TextureFormat::BGRA8);
         bgfx::setViewFrameBuffer(k_view_drop, g_drop_fb);

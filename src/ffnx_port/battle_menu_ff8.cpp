@@ -165,6 +165,37 @@ extern "C" void ff8_bm_tap(int kind, int a, int) {
     g = s;
 }
 
+namespace {
+// What the open menu is doing: the bottom screen's battle menu draws "cmd", the lists, "draw", "stock" and
+// "tgt" itself (CompanionView / DsView: they cover the game's own windows); "list" and "wait" it does not.
+const char *bm_view(int st, uint32_t handler) {
+    uint16_t tcur = 0, tcan = 0;
+    if (st == 7) return "cmd";
+    if (st != 0x16) return "wait";
+    if (targeting(&tcur, &tcan)) return "tgt";
+    if (list_open())
+        return handler == k_magic_list ? "magic" : handler == k_item_list ? "item" : handler == k_gf_list ? "gf" : "list";
+    if (handler == k_draw_choose) return "draw";
+    if (handler == k_draw_stock) return "stock";
+    return "wait";
+}
+}  // namespace
+
+// For companion_render.cpp, each frame: the menu is in a view the bottom screen's battle menu draws, so the
+// game's own windows can go from the top screen at once, not a snapshot and a redraw later (GitHub #38:
+// at each turn the command window showed on the top screen for a moment before moving down).
+extern "C" int ff8_bm_covers() {
+    struct game_mode *m = getmode_cached();
+    int slot;
+    if (!m || m->driver_mode != MODE_BATTLE || !menu_open(&slot)) return 0;
+    const int st = rd<uint8_t>(k_state);
+    // the command window opening (states 2, 4, 5 seen on the Thor, a frame each, before 7): its first frames
+    // are drawn already, and the bottom screen shows the commands next
+    if (st >= 1 && st < 7) return 1;
+    const std::string v = bm_view(st, rd<uint32_t>(k_list));
+    return v == "cmd" || v == "tgt" || v == "magic" || v == "item" || v == "gf" || v == "draw" || v == "stock";
+}
+
 // The menu for the panels' snapshot (companion_ff8.cpp): "bm":{...}, in battle only.
 std::string ff8_bm_json() {
     struct game_mode *m = getmode_cached();
@@ -181,14 +212,9 @@ std::string ff8_bm_json() {
     const uint32_t handler = rd<uint32_t>(k_list);
     if (!open) return j + "},";
     const uint32_t rec = k_rec + k_rec_stride * (uint32_t)slot;
+    const char *view = bm_view(st, handler);
     uint16_t tcur = 0, tcan = 0;
-    const char *view = "wait";
-    if (st == 7) view = "cmd";
-    else if (st == 0x16 && targeting(&tcur, &tcan)) view = "tgt";
-    else if (st == 0x16 && list_open())
-        view = handler == k_magic_list ? "magic" : handler == k_item_list ? "item" : handler == k_gf_list ? "gf" : "list";
-    else if (st == 0x16 && handler == k_draw_choose) view = "draw";
-    else if (st == 0x16 && handler == k_draw_stock) view = "stock";
+    if (view[0] == 't') targeting(&tcur, &tcan);
     snprintf(b, sizeof b, ",\"st\":%d,\"view\":\"%s\",\"cc\":%u,\"cmds\":[", st, view, rd<uint8_t>(k_cmd_cur));
     j += b;
     for (int i = 0; i < 4; i++) {

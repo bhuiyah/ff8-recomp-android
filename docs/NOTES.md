@@ -735,6 +735,20 @@ repository.
   battle_menu_full on, the battle opened in the full view (header, tabs, enemy, party, deck, Close).
   Not tested: the Limit button beside Attack (no Limit was ready).
 
+## 2026-12-20: 0.4.32 -- the command window no longer flashes on the top screen (#38)
+- With the bottom-screen battle menu on (Panels or DS view) and its "leave the game's windows off the top screen",
+  each turn's command window showed on the top screen for a moment. The top screen dropped the game's windows only
+  once CompanionView had drawn the menu from a snapshot and called nativeBattleMenuShown; until then only the
+  status list (x >= 340) was dropped, so the command window's first frames got through.
+- companion_render.cpp ffnx_companion_frame_begin: while the status list is being hidden (CompanionView said so in
+  the last 500 ms), ff8_bm_covers() (battle_menu_ff8.cpp) decides per frame: the menu open and in a view the bottom
+  screen draws (cmd, tgt, magic/item/gf, draw, stock: bm_view, shared with ff8_bm_json) or opening (state 1-6)
+  means all the windows go at once. The opening states seen on the Thor: 2, 4, 5 (a frame each, k_open counting
+  0x99, 0xcb, 0x2f), then 7; the command window is drawn from state 4.
+- Thor (Remastered, DS view, slot1 save30 Esthar): with a debug count of window draws left of 340 that reached
+  the top screen while the menu was open: first build (state 7 only) 5-7 a frame for the 3 opening frames; final
+  rule 0 over three turns (Edea, Zell). Top screen clean at the turn, commands on the bottom.
+
 ## 2026-12-20: 0.4.31 -- levels on the area map (FF7Recomp 2.0.62 parity)
 - fieldmap_ff8.cpp: a level = a piece of the walkmesh (.id: flood-fill through the neighbours, 0xFFFF none), with
   its z range; up is +z (LADDERUP2 ends higher, LADDERDOWN2 lower). Geometry gains "lv" (each shape's level) and
