@@ -167,7 +167,11 @@ extern "C" void ff7_rumble_set_level(int level) {
     std::fprintf(stderr, "[rumble] %s\n", g_level == 0 ? "off" : g_level == 1 ? "light" : "strong");
 }
 
+extern "C" int ff7_rumble_level() { return g_level; }
+extern "C" void ff8_rumble_frame();   // vibration_ff8.cpp: FF8 vibrates by its own patterns
+
 extern "C" void ff7_rumble_frame(int mode) {
+    if (ff8) return;   // FF8 vibrates by its own patterns (vibration_ff8.cpp, from ff8_boosters_frame)
     if (!g_level) return;
     static int last_mode = -1;
     static clk::time_point mode_since;

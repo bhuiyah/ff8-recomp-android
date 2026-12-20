@@ -27,6 +27,7 @@ int ff7_booster_battle = 0;     // battle enhancement on
 void ff7_platform_pad_autofire(int on);   // src/android: confirm held repeats (GitHub #33)
 void ff7_rumble_set_level(int level);     // rumble.cpp: 0 off, 1 light, 2 strong
 void ff7_rumble_frame(int mode);
+void ff8_rumble_frame();                 // vibration_ff8.cpp
 }
 
 namespace {
@@ -189,6 +190,8 @@ void ff8_read_defaults() {
             if (g >= 0 && g <= 2) g_ff8_speed_steps = g;
         } else if (!std::strcmp(key, "catchup")) {
             g_catchup = std::strcmp(val, "off") != 0;   // Settings > Performance > Skip frames to keep normal speed
+        } else if (!std::strcmp(key, "rumble")) {
+            ff7_rumble_set_level(std::atoi(val));       // Settings > Controller > Rumble (#36, vibration_ff8.cpp)
         }
     }
     std::fclose(f);
@@ -437,6 +440,7 @@ extern "C" int ff7_booster_no_encounters() { return gamehacks.companionBattlesWa
 // FF8, once per frame on the game thread (companion.cpp).
 extern "C" void ff8_boosters_frame() {
     if (!g_inited) { g_inited = true; ff8_read_defaults(); }
+    ff8_rumble_frame();   // the game's own vibration (#36, vibration_ff8.cpp)
 }
 
 // Once per frame on the game thread (companion.cpp).

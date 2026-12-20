@@ -735,6 +735,27 @@ repository.
   battle_menu_full on, the battle opened in the full view (header, tabs, enemy, party, deck, Close).
   Not tested: the Limit button beside Attack (no Limit was ready).
 
+## 2026-12-20: 0.4.29 -- rumble (GitHub #36), GF portraits framed on their faces
+- FF8 had no rumble: FFNx's src/ff8/vibration.cpp is in FF8_LATER (it also reworks the Config and pause menus with
+  pointers into FFNx's memory), and the app's rumble.cpp watches FF7's memory. src/ffnx_port/vibration_ff8.cpp is
+  that file's core, the same hooks: get_vibration_capability (on while Settings > Controller > Rumble is Light or
+  Strong), vibration_apply (the two motors -> ff7_platform_rumble, 120 ms pieces refreshed every 80 ms, stopped when
+  the game stops), vibration_clear_intensity (nothing), set_vibration (FFNx's battle / field / world patterns,
+  copied into guest memory; the world map's own others off, as FFNx). vibrate_option_enabled = 255 while on.
+  FFNx reads the patterns from <game>/vibrate/ff8/<name>.toml: vibration_init copies the launcher's
+  FFNx.vibrate.ff8.*.toml there (a file already there stays).
+- FF8 reads boosters.txt in ff8_read_defaults, not read_defaults: "rumble" had to be added there, and
+  ff8_boosters_frame calls ff8_rumble_frame (ff7_rumble_frame returns at once in FF8).
+- The game's vibration tick (0x4A2A90, from 0x4A92D6) calls vibration_apply every frame; plain battles start no
+  pattern, summons and scripted scenes do (set_vibration's callers 0x5923CA, 0x596CC5 ...). Test: adb shell touch
+  files/rumble-test plays the main pattern's set 1 (the Config menu's buzz) through set_vibration. On the Thor:
+  motors 224 / 0, "Previous vibrations for usage MEDIA" amplitude 0.957, ~140 ms.
+- DS view, battle GF window: the portraits showed the top of the 64 x 96 art, so faces sat at the edges or were cut.
+  DsArt.gf frames a 50-wide part on the GF's face (GF_FACE, measured on the art) when the box is wider than 2 : 3;
+  the portrait and name block is centred in its window.
+- Test saves on the Thor unlock Steam achievements: clean files/steam/pending.txt after each test (a dry-run file
+  there keeps them from being sent).
+
 ## 2026-12-19: 0.4.28 -- the launcher redesigned (the user's request, for FF7, FF8 and FF9)
 - Seven entries: Play, Mods, Saves, Settings, Controls, Game, Help. What were entries are tabs, L1 / R1: Mods (Installed,
   Get mods, Downloads), Saves (Save states, Steam Cloud), Controls (Shortcuts, Buttons, On-screen pad), Game (Files,

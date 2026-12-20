@@ -869,12 +869,17 @@ final class DsView {
         if (n == 0) { fit("None", 154, 660, 36, 240, GREY, 1); return; }
         boolean can = who >= 0 && gfRow() >= 0, two = n > 4;   // more than four: portraits only, two to a row
         float rh = Math.min(two ? 180 : 137, 548f / (two ? (n + 1) / 2 : n));
+        // one to a row: portrait and name as one block, centred in the window (x 8 to 300)
+        float widest = 0;
+        for (int i = 0; !two && i < n; i++)
+            widest = Math.max(widest, Math.min(156, art.width(names == null ? "" : names.optString(i), 34)));
+        float left = 154 - (100 + 12 + widest) / 2;
         for (int i = 0; i < n; i++) {
-            float x = two ? 24 + i % 2 * 134 : 24, y = 398 + (two ? i / 2 : i) * rh, w = two ? 126 : 100, h = Math.min(two ? 170 : 118, rh - 10);
+            float x = two ? 24 + i % 2 * 134 : left, y = 398 + (two ? i / 2 : i) * rh, w = two ? 126 : 100, h = Math.min(two ? 170 : 118, rh - 10);
             fill.setColor(0xFF0A0A0A);
             c.drawRect(x - 3, y - 3, x + w + 3, y + h + 3, fill);
             art.gf(c, ids.optInt(i), new RectF(x, y, x + w, y + h), can ? 1 : 0.5f);
-            if (!two) fit(names == null ? "" : names.optString(i), 136, y + h / 2, 34, 156, can ? WHITE : GREY, 0);
+            if (!two) fit(names == null ? "" : names.optString(i), left + 112, y + h / 2, 34, 156, can ? WHITE : GREY, 0);
             if (can) hit(two ? x - 4 : 12, y - 4, two ? 134 : 284, h + 8, K_SUMMON, i);
         }
     }

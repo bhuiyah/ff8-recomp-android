@@ -3009,12 +3009,19 @@ public class LauncherActivity extends Activity {
             fire.setChecked(prefs.getBoolean("autofire", false));
             fire.setOnCheckedChangeListener((b, on) -> prefs.edit().putBoolean("autofire", on).apply());
             col.addView(fire);
-            // Rumble (src/ffnx_port/rumble.cpp): FF7 has none of its own, so it follows the game
+        }
+        {
+            // Rumble (GitHub #36; src/ffnx_port/vibration_ff8.cpp): FF8's own vibration, the
+            // PlayStation game's patterns, on the controller's motor or else the device's
+            if (!FF7_CONTROLLER_EXTRAS) { col.addView(space(16)); col.addView(heading("Controller")); }
+            col.addView(text("Rumble", 16, TEXT));
+            col.addView(text("The game's own vibration, as on the PlayStation: summons, quakes, explosions, the Garden moving. "
+                    + "On the controller if it can vibrate, else on the device", 14, DIM));
             RadioGroup rumbleGroup = new RadioGroup(this);
             String[][] rumbles = {
-                { "0", "No rumble", "As the original: the game never vibrates" },
-                { "1", "Light rumble", "Field quakes and explosions, and in battles every hit: the ones you land and the ones you take" },
-                { "2", "Strong rumble", "The same, at full strength" },
+                { "0", "Off", "The game never vibrates" },
+                { "1", "Light", "The game's vibration, softer" },
+                { "2", "Strong", "The game's vibration at full strength" },
             };
             int curRumble = prefs.getInt("rumble", 0);
             for (String[] t : rumbles) {
@@ -4548,13 +4555,13 @@ public class LauncherActivity extends Activity {
             prefs.edit().putBoolean("modcache_used", true).apply();
             // the boosters and controller extras that are off (FF8: not yet) start neutral: 1x speed,
             // random battles on, no battle enhancement, no save anywhere, 1x gil / EXP / AP, no
-            // hold-to-repeat, no rumble
+            // hold-to-repeat
             install.writeBoosters(boosterSpeed(), BOOSTERS && prefs.getBoolean("no_encounters", false),
                                   BOOSTERS && prefs.getBoolean("battle_plus", false),
                                   prefs.getInt("perf", 1) != 2, BOOSTERS && prefs.getBoolean("save_anywhere", false),
                                   BOOSTERS ? prefs.getInt("gil", 1) : 1, expSetting(), BOOSTERS ? prefs.getInt("ap", 1) : 1,
                                   FF7_CONTROLLER_EXTRAS && prefs.getBoolean("autofire", false),
-                                  FF7_CONTROLLER_EXTRAS ? prefs.getInt("rumble", 0) : 0,
+                                  prefs.getInt("rumble", 0),
                                   Math.max(1, Math.min(10, prefs.getInt("draw", 1))), prefs.getInt("speed_steps", 0),   // FF8 #21, #18
                                   prefs.getBoolean("catch_up", true));
             install.writeCompanion("off");   // battle windows stay on the top screen

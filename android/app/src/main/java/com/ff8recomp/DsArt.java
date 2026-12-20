@@ -219,14 +219,27 @@ final class DsArt {
         return w;
     }
 
-    /** A GF's portrait (2 : 3), or its upper part when box is wider than that. */
+    /** Where each GF's face is in its 64 x 96 portrait (Quezacotl to Eden), measured on the art. */
+    private static final int[][] GF_FACE = { { 28, 26 }, { 18, 46 }, { 24, 44 }, { 28, 46 }, { 24, 36 }, { 30, 46 }, { 22, 58 },
+        { 24, 56 }, { 28, 34 }, { 32, 40 }, { 28, 44 }, { 30, 40 }, { 24, 64 }, { 24, 44 }, { 24, 40 }, { 20, 48 } };
+
+    /** A GF's portrait (2 : 3), or, in a box wider than that, a part of it framed on the GF's face. */
     void gf(Canvas c, int id, RectF box, float alpha) {
         if (id < 0 || id > 15) return;
         Bitmap b = gfSheets[id / 4 % 2];
         if (b == null) return;
-        float k = b.getWidth() / 256f, need = 64 * box.height() / box.width(), down = need >= 96 ? 0 : id == 4 ? 22 : id == 10 || id == 14 ? 6 : 0;
+        float k = b.getWidth() / 256f, aspect = box.width() / box.height();
         int col = id % 4, row = id / 8;
-        src.set(Math.round(col * 64 * k), Math.round((row * 96 + down) * k), Math.round((col * 64 + 64) * k), Math.round((row * 96 + down + Math.min(96, need)) * k));
+        float cw = 64, ch = 96, fx = 32, fy = 48;
+        if (aspect > 64f / 96 + 0.01f) {               // wider than the portrait: a part, the face in the middle
+            cw = 50;
+            ch = Math.min(96, cw / aspect);
+            fx = GF_FACE[id][0];
+            fy = GF_FACE[id][1];
+        }
+        float sx = Math.max(0, Math.min(64 - cw, fx - cw / 2)), sy = Math.max(0, Math.min(96 - ch, fy - ch / 2));
+        src.set(Math.round((col * 64 + sx) * k), Math.round((row * 96 + sy) * k),
+                Math.round((col * 64 + sx + cw) * k), Math.round((row * 96 + sy + ch) * k));
         ink.setAlpha(Math.round(255 * alpha));
         c.drawBitmap(b, src, box, ink);
         ink.setAlpha(255);

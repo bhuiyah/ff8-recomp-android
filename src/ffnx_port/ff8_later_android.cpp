@@ -1,6 +1,6 @@
 // ff8_later_android.cpp - vanilla stand-ins for the FFNx FF8 files not ported yet
 // (cmake/ffnx.cmake FF8_LATER): the kernel.bin extensions (magic, ability, command, item), the
-// extended battle files (monsters), the in-menu volume sliders, FFNx's own FF8 rumble and its
+// extended battle files (monsters), the in-menu volume sliders and its
 // Remastered-assets mode. Each answers the way FFNx behaves when the extension has nothing to
 // do (no extended kernel mod, no Remastered install): the game keeps its own tables and code.
 //
@@ -39,7 +39,6 @@ void ff8_set_scan_camera_rows(const uint8_t *) {}
 // menu/volume.cpp: the game's own sound menu.
 void ff8_menu_volume_init() {}
 
-// vibration.cpp: FFNx's FF8 rumble (the app has its own, src/ffnx_port/rumble.cpp).
-void vibration_init() {}
+// vibration.cpp: its core is ported in vibration_ff8.cpp (vibration_init there).
 
 // remaster.cpp is built now (the Remastered edition: FFNx with main.zzz / other.zzz).
