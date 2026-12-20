@@ -735,6 +735,22 @@ repository.
   battle_menu_full on, the battle opened in the full view (header, tabs, enemy, party, deck, Close).
   Not tested: the Limit button beside Attack (no Limit was ready).
 
+## 2026-12-19: 0.4.28 -- the launcher redesigned (the user's request, for FF7, FF8 and FF9)
+- Seven entries: Play, Mods, Saves, Settings, Controls, Game, Help. What were entries are tabs, L1 / R1: Mods (Installed,
+  Get mods, Downloads), Saves (Save states, Steam Cloud), Controls (Shortcuts, Buttons, On-screen pad), Game (Files,
+  Chocobo World, Achievements). Quit is on Help. B goes back to the menu first; Right from the menu enters the page.
+- The window at the top is FF8's HELP line: helpOf (a WeakHashMap) gives each row its explanation; a global focus
+  listener shows it, else the launcher's state as before (statusText).
+- Settings: seven groups (GROUPS), search over everything. The rows are made from the old Settings page, kept as
+  classicSettings(): classicSections() cuts it by heading (boxes with headings of their own are opened up),
+  compactInto() turns a label + RadioGroup into one row whose choice window presses the RadioButton itself
+  (performClick, so every listener runs as before), a CheckBox into an On / Off row, the DIM explanations into HELP.
+  The RadioGroups and CheckBoxes stay in the page, hidden.
+- Controls > Shortcuts lists every combination; Save / Load state and the panels button can be changed there.
+- The grey look of FF8's menu (BG, WIN_*, BTN_*, HOT_*, borders).
+- Tested on an emulator (no game): every page, a choice changing the frame rate, search, the tabs, Back, Right
+  into a page, the Play page. Not on the Thor (not connected for days); the game's start is unchanged code.
+
 ## 2026-12-16: 0.4.27 -- the DS view below the game on one screen too (FF7Recomp 2.0.55, its #145)
 - Settings > Screen > "DS view on one screen too" (`ds_view_below`, off by default): Portrait, Split, and Side by side held
   upright. CompanionView.setDsBelow() lets dsOn() ignore narrow() (a tall area without the on-screen pad); with onHide

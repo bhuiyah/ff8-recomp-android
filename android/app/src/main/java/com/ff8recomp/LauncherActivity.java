@@ -91,10 +91,10 @@ public class LauncherActivity extends Activity {
     }
     // FF7-style menus: blue gradient windows with a light double border, white text with a drop
     // shadow, cyan labels, a pointing-glove cursor (HandCursor.java) on the menu.
-    private static final int BG = 0xFF0B0604, ACCENT = 0xFFFFD08A, TEXT = 0xFFFFF7EE, DIM = 0xFFF0D2B4;   // FF8: warm orange
-    private static final int WIN_TOP = 0xFFD7731C, WIN_BOTTOM = 0xFF6E2A07;          // windows
-    private static final int BTN_TOP = 0xFFA9531A, BTN_BOTTOM = 0xFF4F1C06;          // buttons
-    private static final int HOT_TOP = 0xFFFFA34A, HOT_BOTTOM = 0xFFC25A14;          // focused / on
+    private static final int BG = 0xFF050506, ACCENT = 0xFFF2E27C, TEXT = 0xFFFFFFFF, DIM = 0xFFCDCDCD;   // FF8's menu: grey windows (2026-12-19 redesign)
+    private static final int WIN_TOP = 0xFF6C6C6C, WIN_BOTTOM = 0xFF353535;          // windows
+    private static final int BTN_TOP = 0xFF585858, BTN_BOTTOM = 0xFF2C2C2C;          // buttons
+    private static final int HOT_TOP = 0xFF9C9C9C, HOT_BOTTOM = 0xFF5C5C5C;          // focused / on
     private final java.util.Map<String, Button> nav = new java.util.HashMap<>();
 
     private GameInstall install;
@@ -398,27 +398,22 @@ public class LauncherActivity extends Activity {
         LinearLayout menu = column();
         menu.setBackground(window(WIN_TOP, WIN_BOTTOM, 8));
         menu.setPadding(dp(smallScreen ? 4 : 8), dp(6), dp(smallScreen ? 4 : 8), dp(6));
-        playButton = menuItem("Play", null);
+        playButton = menuItem("Play", "home");
         playButton.setTextSize(smallScreen ? 16 : 19);
         playButton.setTypeface(Typeface.DEFAULT_BOLD);
         menu.addView(playButton);
+        // 2026-12-19 redesign (the user): seven entries; what was its own entry is a tab now (L1 / R1)
         if (MODS) {
-            menu.addView(menuItem("Mods", "mods"));
-            menu.addView(menuItem("Get mods", "catalog"));
-            downloadsButton = menuItem("Downloads", "downloads");
+            downloadsButton = menuItem("Mods", "mods");
             menu.addView(downloadsButton);
         }
-        menu.addView(menuItem("Save states", "states"));
-        // Chocobo World (#28): the 2013 release's own extra, shown when that edition or its exe is here
-        if (install.has(GameInstall.ED_2013) || ChocoboWorld.exe(install.game) != null) menu.addView(menuItem("Chocobo World", "chocobo"));
-        if (ACHIEVEMENTS || RETRO_ACHIEVEMENTS) menu.addView(menuItem("Achievements", "achievements"));
-        settingsButton = menuItem("Settings  ›", "settings");   // › : a page of its own
+        menu.addView(menuItem("Saves", "states"));
+        settingsButton = menuItem("Settings", "settings");
         menu.addView(settingsButton);
-        menu.addView(menuItem("Game files", "game"));
-        menu.addView(menuItem("Report a problem", "report"));
-        Button quit = menuItem("Quit", null);   // GitHub #42
-        quit.setOnClickListener(v -> quitApp());
-        menu.addView(quit);
+        menu.addView(menuItem("Controls", "controls"));
+        menu.addView(menuItem("Game", "game"));
+        menu.addView(menuItem("Help", "report"));
+        for (String[] h : MENU_HELP) { Button mb = nav.get(h[0]); if (mb != null) helpOf.put(mb, h[1]); }
         side.addView(menu, new LinearLayout.LayoutParams(dp(smallScreen ? 152 : 200), ViewGroup.LayoutParams.WRAP_CONTENT));
         mainMenu = menu;
         // Settings opens as a page of its own: this window takes the menu's place, a Back entry
@@ -452,10 +447,14 @@ public class LauncherActivity extends Activity {
         status = text("", smallScreen ? 12 : 14, TEXT);
         status.setBackground(window(WIN_TOP, WIN_BOTTOM, 8));
         status.setPadding(dp(smallScreen ? 10 : 16), dp(smallScreen ? 4 : 8), dp(smallScreen ? 10 : 16), dp(smallScreen ? 4 : 8));
-        status.setMaxLines(2);
+        status.setMaxLines(3);
         status.setEllipsize(android.text.TextUtils.TruncateAt.END);
         right.addView(status, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         right.addView(space(smallScreen ? 6 : 10));
+        tabBar = new LinearLayout(this);
+        tabBar.setOrientation(LinearLayout.HORIZONTAL);
+        tabBar.setVisibility(View.GONE);
+        right.addView(tabBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         content = new FrameLayout(this);
         content.setBackground(window(WIN_TOP, WIN_BOTTOM, 10));
         if (smallScreen) content.setPadding(dp(10), dp(8), dp(10), dp(8));
@@ -470,10 +469,11 @@ public class LauncherActivity extends Activity {
         } else setContentView(root);
         theme(root);
         cursorOnFocus(getWindow().getDecorView());
+        getWindow().getDecorView().getViewTreeObserver().addOnGlobalFocusChangeListener((was, now) -> showHelp(now));
         hideSystemBars();
         applyLauncherRotation();
         arrangeLauncher(getResources().getConfiguration().orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT);
-        show(ready() && MODS ? "mods" : "game");
+        show(ready() ? "home" : "game");
         // Quick Launch (FF7Recomp #118): Play once when the app is opened from the home screen (not
         // when the launcher is rebuilt, or the game is left back to it)
         Intent li = getIntent();
@@ -590,7 +590,9 @@ public class LauncherActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        if ("settings".equals(page)) { leaveSettings(); return; }
+        if ("settings".equals(page) && settingsGroup != null) { closeSettingsGroup(); return; }
+        Button entry = nav.get(menuOf(page));
+        if (entry != null && !entry.hasFocus()) { entry.requestFocus(); return; }   // B: back to the menu first
         super.onBackPressed();
     }
 
@@ -626,10 +628,12 @@ public class LauncherActivity extends Activity {
         shownPage = page;
         switch (page) {
             case "downloads": content.addView(downloadsPage()); break;
-            case "settings":
-                tocHeadings = new java.util.ArrayList<>();
-                content.addView(settingsPage());
-                break;
+            case "settings": content.addView(settingsPage()); break;
+            case "home": content.addView(homePage()); break;
+            case "controls": content.addView(shortcutsPage()); break;
+            case "buttons": content.addView(scroll(sectionsColumn("Controller"))); break;
+            case "onscreen": content.addView(scroll(sectionsColumn("On-screen controls"))); break;
+            case "cloud": content.addView(scroll(sectionsColumn("Steam Cloud saves"))); break;
             case "states": content.addView(statesPage()); break;
             case "achievements": content.addView(achievementsPage()); break;
             case "game": content.addView(gamePage()); break;
@@ -638,19 +642,21 @@ public class LauncherActivity extends Activity {
             case "catalog": content.addView(catalogPage()); break;
             default: content.addView(modsPage()); break;
         }
-        for (java.util.Map.Entry<String, Button> e : nav.entrySet()) e.getValue().setSelected(e.getKey().equals(page));
+        for (java.util.Map.Entry<String, Button> e : nav.entrySet()) e.getValue().setSelected(e.getKey().equals(menuOf(page)));
+        fillTabs();
         theme(content);
         final View refocused = keepFocus == null ? null : restoreFocus(keepFocus);
         scrollY = keepY;
-        final boolean toc = page.equals("settings") && content.getChildCount() > 0 && content.getChildAt(0) instanceof ScrollView;
-        if (toc) buildSettingsToc((ScrollView) content.getChildAt(0));
-        else { settingsToc.removeAllViews(); tocEntries.clear(); }
+        final boolean toc = false;   // Settings has groups now, not a table of contents (2026-12-19)
+        settingsToc.removeAllViews();
+        tocEntries.clear();
         final boolean wasToc = settingsSide.getVisibility() == View.VISIBLE;
         settingsSide.setVisibility(toc ? View.VISIBLE : View.GONE);
         // the contents scrolled the left side along: the menu came back scrolled down, the title cut off
         if (wasToc != toc) sideScroll.post(() -> sideScroll.scrollTo(0, 0));
         mainMenu.setVisibility(toc ? View.GONE : View.VISIBLE);
         tocHeadings = null;
+        showHelp(getCurrentFocus());
         if (content.getChildCount() > 0 && content.getChildAt(0) instanceof ScrollView) {
             ScrollView sv = (ScrollView) content.getChildAt(0);
             sv.setOnScrollChangeListener((v, x, y, ox, oy) -> { scrollY = y; if (toc) markSettingsToc(sv, y); });
@@ -1560,7 +1566,7 @@ public class LauncherActivity extends Activity {
             s.append("\nMods: ").append(library.enabledCount()).append(" of ").append(library.mods.size()).append(" enabled");
             if (!catalog.updates().isEmpty()) s.append("\nMod updates: ").append(catalog.updates().size());
         }
-        if (Updater.available != null) s.append("\nFF8Recomp ").append(Updater.available.version).append(" available (Settings)");
+        if (Updater.available != null) s.append("\nFF8Recomp ").append(Updater.available.version).append(" available (Settings > Start and updates)");
         if (MODS) {
             DownloadQueue.Item run = queue.running();
             int waiting = queue.pendingCount() - (run != null ? 1 : 0);
@@ -1572,10 +1578,11 @@ public class LauncherActivity extends Activity {
             s.append("\nBoosters: ").append(prefs.getBoolean("no_encounters", false) ? "no random battles" : "")
                     .append(prefs.getBoolean("no_encounters", false) && prefs.getBoolean("battle_plus", false) ? ", " : "")
                     .append(prefs.getBoolean("battle_plus", false) ? "battle enhancement" : "");
-        status.setText(s.toString().replace("\n", "   ·   "));
+        statusText = s.toString().replace("\n", "   ·   ");
+        showHelp(getCurrentFocus());
         if (downloadsButton != null) {
             int n = queue.pendingCount();
-            downloadsButton.setText(n > 0 ? "Downloads (" + n + ")" : "Downloads");
+            downloadsButton.setText(n > 0 ? "Mods (" + n + ")" : "Mods");   // downloads waiting
         }
         // mod updates are out (FF7Recomp #94): the same gold dot beside Mods and Get mods
         int modUps = MODS ? catalog.updates().size() : 0;
@@ -1595,12 +1602,12 @@ public class LauncherActivity extends Activity {
         }
         // an FF8Recomp update is out: a gold dot beside Settings, where the update button is
         if (Updater.available != null) {
-            android.text.SpannableString t = new android.text.SpannableString("Settings  ●  ›");
-            t.setSpan(new android.text.style.ForegroundColorSpan(0xFFFFD24A), t.length() - 4, t.length() - 3, 0);
+            android.text.SpannableString t = new android.text.SpannableString("Settings  ●");
+            t.setSpan(new android.text.style.ForegroundColorSpan(0xFFFFD24A), t.length() - 1, t.length(), 0);
             settingsButton.setText(t);
             settingsButton.setContentDescription("Settings, FF8Recomp " + Updater.available.version + " available");
         } else {
-            settingsButton.setText("Settings  ›");   // › : it opens a page of its own
+            settingsButton.setText("Settings");
             settingsButton.setContentDescription("Settings");
         }
     }
@@ -1811,7 +1818,567 @@ public class LauncherActivity extends Activity {
         return col;
     }
 
+    // ------------------------------------------------------------- the 2026-12-19 redesign (the user)
+    // Seven entries (Play, Mods, Saves, Settings, Controls, Game, Help); pages that used to be entries
+    // of their own are tabs (L1 / R1). The window at the top is the HELP line, as in FF8's menu: it
+    // explains whatever the cursor is on, so the pages show names and values only. Settings is seven
+    // groups of rows, a name and its value each; A opens the choices. The rows are made from the
+    // sections the one long Settings page had (classicSettings), so every setting keeps what it does.
+
+    private final java.util.WeakHashMap<View, String> helpOf = new java.util.WeakHashMap<>();
+    private String statusText = "";
+    private LinearLayout tabBar;
+    private String settingsGroup;              // a group's title, or null: the list of groups
+    private String settingsQuery = "";
+
+    private static final String[][] MENU_HELP = {
+        { "home", "Start the game. Your settings at a glance are below." },
+        { "mods", "Your mods, more mods to get, and downloads. L1 / R1 switch between them." },
+        { "states", "Save states, and your saves on Steam Cloud." },
+        { "settings", "Seven groups; each shows what it is set to. Or find a setting by name." },
+        { "controls", "Every button and button combination in one place." },
+        { "game", "Your copy of FINAL FANTASY VIII: its files, editions and extras." },
+        { "report", "Report a problem, or leave FF8Recomp." } };
+
+    /** The groups: title, what the HELP line says, then the sections of classicSettings() in it. */
+    private static final String[][] GROUPS = {
+        { "Picture", "How the game looks: shape, resolution, filters and shaders.", "Display", "RetroArch shaders" },
+        { "Speed and frame rate", "How fast and how smoothly the game runs.", "Frame rate", "Performance", "Frame generation" },
+        { "Game rules", "Easier or harder: EXP from battles, magic from Draw, the Speed button.", "Game boosters", "Battles" },
+        { "Second screen", "The lower screen of a dual-screen device, or the space below the game on one screen.", "Screen" },
+        { "Sound and text", "Language, the game's volumes and its options.", "Language", "Sound", "Game options" },
+        { "Start and updates", "What happens when you open FF8Recomp, its updates, and Steam.", "Start", "Updates", "Steam" },
+        { "Storage", "Where your game files, mods and saves are kept, the mod catalogs and the mod cache.", "Storage", "Mod catalogs", "Mod cache" } };
+
+    /** The tabs of each menu entry: page, name, ... (the first is the entry's own page). */
+    private String[] tabsOf(String p) {
+        java.util.List<String[]> sets = new java.util.ArrayList<>();
+        if (MODS) sets.add(new String[] { "mods", "Installed", "catalog", "Get mods", "downloads", "Downloads" });
+        sets.add(STEAM_ACHIEVEMENTS ? new String[] { "states", "Save states", "cloud", "Steam Cloud" } : new String[] { "states", "Save states" });
+        sets.add(new String[] { "controls", "Shortcuts", "buttons", "Buttons", "onscreen", "On-screen pad" });
+        java.util.List<String> g = new java.util.ArrayList<>(java.util.Arrays.asList("game", "Files"));
+        if (install.has(GameInstall.ED_2013) || ChocoboWorld.exe(install.game) != null) { g.add("chocobo"); g.add("Chocobo World"); }
+        if (ACHIEVEMENTS || RETRO_ACHIEVEMENTS) { g.add("achievements"); g.add("Achievements"); }
+        sets.add(g.toArray(new String[0]));
+        for (String[] s : sets) for (int i = 0; i < s.length; i += 2) if (s[i].equals(p)) return s;
+        return null;
+    }
+
+    /** The menu entry a page belongs to. */
+    private String menuOf(String p) {
+        String[] t = tabsOf(p);
+        return t != null ? t[0] : p;
+    }
+
+    private void fillTabs() {
+        tabBar.removeAllViews();
+        String[] t = tabsOf(page);
+        if (t == null || t.length < 4) { tabBar.setVisibility(View.GONE); return; }
+        tabBar.setVisibility(View.VISIBLE);
+        for (int i = 0; i < t.length; i += 2) {
+            final String to = t[i];
+            Button b = compact(small(t[i + 1], v -> show(to)));
+            boolean on = to.equals(page);
+            b.setTextColor(on ? ACCENT : DIM);
+            b.setTypeface(on ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            if (!on) b.setBackground(null);
+            helpOf.put(b, t[i + 1] + (on ? "" : ": L1 / R1 switch the tabs"));
+            tabBar.addView(b);
+        }
+        TextView keys = text("L1  R1", smallScreen ? 12 : 13, DIM);
+        keys.setPadding(dp(10), dp(10), 0, 0);
+        tabBar.addView(keys);
+        theme(tabBar);
+    }
+
+    private void switchTab(int dir) {
+        String[] t = tabsOf(page);
+        if (t == null || t.length < 4) return;
+        for (int i = 0; i < t.length; i += 2) if (t[i].equals(page)) {
+            int n = t.length / 2, k = ((i / 2 + dir) % n + n) % n;
+            sound(Sfx.CURSOR);
+            show(t[2 * k]);
+            View first = content.getChildAt(0);
+            if (first != null) first.post(() -> { View f = first.focusSearch(View.FOCUS_DOWN); if (f != null && f != playButton) f.requestFocus(); else first.requestFocus(); });
+            return;
+        }
+    }
+
+    /** The HELP line: what the focused view (or what holds it) is for, else the launcher's state. */
+    private void showHelp(View focused) {
+        if (status == null) return;
+        String h = null;
+        for (View v = focused; v != null && h == null; v = v.getParent() instanceof View ? (View) v.getParent() : null) h = helpOf.get(v);
+        status.setText(h != null ? h : statusText);
+    }
+
+    // ---- rows: a name and its value; the cursor's window when focused ----
+
+    private LinearLayout settingRow(String label, String value, String help, View.OnClickListener l) {
+        LinearLayout r = new LinearLayout(this);
+        r.setOrientation(LinearLayout.HORIZONTAL);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setFocusable(true);
+        r.setClickable(true);
+        r.setMinimumHeight(dp(smallScreen ? 34 : 44));
+        r.setPadding(dp(10), dp(6), dp(12), dp(6));
+        TextView a = text(label, smallScreen ? 15 : 17, TEXT);
+        r.addView(a, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        TextView v = text(value == null ? "" : value, smallScreen ? 14 : 16, ACCENT);
+        v.setSingleLine(true);
+        v.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        v.setMaxWidth(dp(smallScreen ? 180 : 330));
+        v.setPadding(dp(12), 0, 0, 0);
+        r.addView(v);
+        android.graphics.drawable.StateListDrawable sl = new android.graphics.drawable.StateListDrawable();
+        sl.addState(new int[] { android.R.attr.state_focused }, window(HOT_TOP, HOT_BOTTOM, 6));
+        sl.addState(new int[] { android.R.attr.state_pressed }, window(HOT_TOP, HOT_BOTTOM, 6));
+        sl.addState(new int[] {}, new android.graphics.drawable.ColorDrawable(0));
+        r.setBackground(sl);
+        r.setOnClickListener(x -> { if (x.isEnabled()) { showHelp(x); l.onClick(x); } });
+        r.setTag("focus:row:" + label);
+        if (help != null && !help.isEmpty()) helpOf.put(r, help);
+        return r;
+    }
+
+    private static void setRowValue(View row, String value) {
+        if (row instanceof LinearLayout && ((LinearLayout) row).getChildCount() > 1) ((TextView) ((LinearLayout) row).getChildAt(1)).setText(value);
+    }
+
+    /** A choice's own name: its text up to the note after it. */
+    private static String choiceName(CharSequence t) {
+        String s = t.toString();
+        int k = s.indexOf("   ");
+        if (k < 0) k = s.indexOf('\n');
+        int c = s.indexOf(": ");                         // "Balanced: the screen's resolution" -> Balanced
+        if (c > 0 && c < 28 && (k < 0 || c < k)) k = c;
+        s = (k < 0 ? s : s.substring(0, k)).trim();
+        return s.replace(" (recommended)", "").replace(", recommended", "").trim();
+    }
+
+    private static String checkedName(RadioGroup g) {
+        for (int i = 0; i < g.getChildCount(); i++)
+            if (g.getChildAt(i) instanceof RadioButton && ((RadioButton) g.getChildAt(i)).isChecked()) return choiceName(((RadioButton) g.getChildAt(i)).getText());
+        return "";
+    }
+
+    /** A row for a group of choices: A opens them in a window; choosing presses the choice itself. */
+    private View radioRow(String label, RadioGroup g, String help, LinearLayout out) {
+        final LinearLayout[] row = new LinearLayout[1];
+        row[0] = settingRow(label, checkedName(g), help, v -> {
+            java.util.List<RadioButton> rbs = new java.util.ArrayList<>();
+            for (int i = 0; i < g.getChildCount(); i++)
+                if (g.getChildAt(i) instanceof RadioButton && g.getChildAt(i).isEnabled()) rbs.add((RadioButton) g.getChildAt(i));
+            CharSequence[] items = new CharSequence[rbs.size()];
+            int cur = -1;
+            for (int i = 0; i < items.length; i++) { items[i] = rbs.get(i).getText(); if (rbs.get(i).isChecked()) cur = i; }
+            ff(new AlertDialog.Builder(this).setTitle(label).setSingleChoiceItems(items, cur, (d, w) -> {
+                d.dismiss();
+                RadioButton rb = rbs.get(w);
+                if (!rb.isChecked()) { sound(Sfx.OK); rb.performClick(); }
+                setRowValue(row[0], checkedName(g));
+                updateStatus();
+            }).setNegativeButton("Cancel", null).show());
+        });
+        g.setVisibility(View.GONE);          // kept: its choices and their listeners are what the row presses
+        out.addView(row[0]);
+        out.addView(g);
+        return row[0];
+    }
+
+    private View checkRow(CheckBox c, String extraHelp, LinearLayout out) {
+        String s = c.getText().toString();
+        int k = s.indexOf('\n');
+        String label = (k < 0 ? s : s.substring(0, k)).trim();
+        String help = join(k < 0 ? null : s.substring(k + 1).trim(), extraHelp);
+        final LinearLayout row = settingRow(label, c.isChecked() ? "On" : "Off", help, v -> {
+            c.performClick();
+            setRowValue(v, c.isChecked() ? "On" : "Off");
+            updateStatus();
+        });
+        if (!c.isEnabled()) { row.setEnabled(false); row.setAlpha(0.5f); }
+        c.setVisibility(View.GONE);
+        out.addView(row);
+        out.addView(c);
+        return row;
+    }
+
+    private static String join(String a, String b) {
+        if (a == null || a.isEmpty()) return b;
+        if (b == null || b.isEmpty()) return a;
+        return a + " " + b;
+    }
+
+    private boolean isExplanation(View v) {
+        return v instanceof TextView && !(v instanceof Button) && !(v instanceof android.widget.CompoundButton) && !(v instanceof EditText)
+                && ((TextView) v).getCurrentTextColor() == DIM;
+    }
+
+    private boolean isLabel(View v) {
+        return v instanceof TextView && !(v instanceof Button) && !(v instanceof android.widget.CompoundButton) && !(v instanceof EditText)
+                && ((TextView) v).getCurrentTextColor() == TEXT;
+    }
+
+    private static void detach(View v) { if (v.getParent() instanceof ViewGroup) ((ViewGroup) v.getParent()).removeView(v); }
+
+    /** The views of classic sections as rows: choices and switches become one line each, the
+     *  explanations go to the HELP line of the row they belong to; anything else stays as it was. */
+    private void compactInto(java.util.List<View> views, LinearLayout out, String section, java.util.Set<View> heads) {
+        String pending = null;
+        View last = null;
+        for (int i = 0; i < views.size(); i++) {
+            View v = views.get(i);
+            detach(v);
+            if (heads.contains(v)) {          // a section's name, small, over its rows
+                TextView t = text(((TextView) v).getText().toString(), smallScreen ? 12 : 13, ACCENT);
+                t.setTypeface(Typeface.DEFAULT_BOLD);
+                t.setLetterSpacing(0.06f);
+                t.setPadding(dp(10), out.getChildCount() == 0 ? 0 : dp(14), 0, dp(2));
+                t.setText(t.getText().toString().toUpperCase(java.util.Locale.ROOT));
+                out.addView(t);
+                last = null;
+                continue;
+            }
+            if (isExplanation(v)) {
+                String t = ((TextView) v).getText().toString().trim();
+                if (t.startsWith("In the game: press L3") || t.startsWith("In game: press Start during a movie")) continue;   // Controls > Shortcuts lists them
+                if (last != null && helpOf.get(last) == null) helpOf.put(last, t);
+                else pending = join(pending, t);
+                continue;
+            }
+            int at = i + 1;                   // a label, perhaps an explanation, then its choices
+            String between = null;
+            while (at < views.size() && isExplanation(views.get(at))) between = join(between, ((TextView) views.get(at++)).getText().toString().trim());
+            if (isLabel(v) && at < views.size() && views.get(at) instanceof RadioGroup) {
+                String s = ((TextView) v).getText().toString();
+                int k = s.indexOf('\n');
+                for (int x = i + 1; x < at; x++) detach(views.get(x));
+                i = at;
+                RadioGroup g = (RadioGroup) views.get(i);
+                detach(g);
+                last = radioRow((k < 0 ? s : s.substring(0, k)).trim(), g, join(join(k < 0 ? null : s.substring(k + 1).trim(), between), pending), out);
+                pending = null;
+                continue;
+            }
+            if (v instanceof RadioGroup) {            // choices without a label of their own: after a switch, that switch's kind
+                String name = section;
+                if (last != null && last.getTag() instanceof String && ((String) last.getTag()).startsWith("focus:row:")) name = ((String) last.getTag()).substring(10) + ": style";
+                last = radioRow(name, (RadioGroup) v, pending, out);
+                pending = null;
+                continue;
+            }
+            if (v instanceof CheckBox) { last = checkRow((CheckBox) v, pending, out); pending = null; continue; }
+            if (v instanceof LinearLayout && !(v instanceof RadioGroup) && ((LinearLayout) v).getOrientation() == LinearLayout.VERTICAL && hasChoices((ViewGroup) v)) {
+                java.util.List<View> inner = new java.util.ArrayList<>();
+                ViewGroup g = (ViewGroup) v;
+                for (int k = 0; k < g.getChildCount(); k++) inner.add(g.getChildAt(k));
+                g.removeAllViews();
+                compactInto(inner, out, section, heads);
+                last = out.getChildCount() > 0 ? out.getChildAt(out.getChildCount() - 1) : null;
+                if (last != null && last.getVisibility() == View.GONE && out.getChildCount() > 1) last = out.getChildAt(out.getChildCount() - 2);
+                continue;
+            }
+            if (v instanceof android.widget.Space) continue;   // the rows keep their own spacing
+            if (isLabel(v) && ((TextView) v).getText().toString().contains("\n")) {   // "Sharpen: off\nwhat it does": the name stays, the rest is HELP
+                String s = ((TextView) v).getText().toString();
+                ((TextView) v).setText(s.substring(0, s.indexOf('\n')));
+                ((TextView) v).setPadding(dp(10), dp(6), 0, 0);
+                pending = join(s.substring(s.indexOf('\n') + 1).trim(), pending);
+                out.addView(v);
+                last = v;
+                continue;
+            }
+            out.addView(v);
+            if (pending != null) { helpOf.put(v, pending); pending = null; }
+            last = v;
+        }
+        if (pending != null && last != null) helpOf.put(last, join(helpOf.get(last), pending));
+        for (int i = out.getChildCount() - 2; i >= 0; i--) {
+            View h = out.getChildAt(i), r = out.getChildAt(i + 1);
+            if (!(h instanceof TextView) || h instanceof Button || !(r.getTag() instanceof String)) continue;
+            String title = ((TextView) h).getText().toString(), row = ((String) r.getTag()).replace("focus:row:", "");
+            if (((TextView) h).getCurrentTextColor() == ACCENT && title.equalsIgnoreCase(row)) {
+                r.setPadding(r.getPaddingLeft(), r.getPaddingTop() + h.getPaddingTop() / 2, r.getPaddingRight(), r.getPaddingBottom());
+                out.removeViewAt(i);
+            }
+        }
+    }
+
+    private static boolean hasChoices(ViewGroup g) {
+        for (int i = 0; i < g.getChildCount(); i++) if (g.getChildAt(i) instanceof RadioGroup || g.getChildAt(i) instanceof CheckBox) return true;
+        return false;
+    }
+
+    /** classicSettings() cut into its sections by heading; a box that holds headings of its own (the
+     *  mod catalogs, the mod cache) is opened up. A heading used twice ("Controller") is one section. */
+    private java.util.LinkedHashMap<String, java.util.List<View>> classicSections(java.util.Set<View> headsOut) {
+        tocHeadings = new java.util.ArrayList<>();
+        View page = classicSettings();
+        java.util.List<TextView> heads = tocHeadings;
+        tocHeadings = null;
+        headsOut.addAll(heads);
+        LinearLayout col = (LinearLayout) ((ScrollView) page).getChildAt(0);
+        java.util.List<View> flat = new java.util.ArrayList<>();
+        flatten(col, heads, flat);
+        java.util.LinkedHashMap<String, java.util.List<View>> out = new java.util.LinkedHashMap<>();
+        String cur = "";
+        for (View v : flat) {
+            if (heads.contains(v)) cur = ((TextView) v).getText().toString();
+            out.computeIfAbsent(cur, k -> new java.util.ArrayList<>()).add(v);
+        }
+        return out;
+    }
+
+    private static void flatten(ViewGroup g, java.util.List<TextView> heads, java.util.List<View> out) {
+        java.util.List<View> kids = new java.util.ArrayList<>();
+        for (int i = 0; i < g.getChildCount(); i++) kids.add(g.getChildAt(i));
+        g.removeAllViews();
+        for (View v : kids) {
+            boolean opens = false;
+            if (v instanceof LinearLayout && !(v instanceof RadioGroup))
+                for (int i = 0; i < ((ViewGroup) v).getChildCount(); i++) if (heads.contains(((ViewGroup) v).getChildAt(i))) opens = true;
+            if (opens) flatten((ViewGroup) v, heads, out); else out.add(v);
+        }
+    }
+
+    /** The named sections as rows, in one column. */
+    private LinearLayout sectionsColumn(String... names) {
+        java.util.Set<View> heads = new java.util.HashSet<>();
+        java.util.Map<String, java.util.List<View>> secs = classicSections(heads);
+        LinearLayout out = column();
+        for (String n : names) {
+            java.util.List<View> v = secs.get(n);
+            if (v != null) compactInto(v, out, n, heads);
+        }
+        if (out.getChildCount() == 0) out.addView(text("Nothing here on this device.", 15, DIM));
+        return out;
+    }
+
+    // ---- Settings: the groups, a group, search ----
+
     private View settingsPage() {
+        LinearLayout col = column();
+        if (settingsGroup != null) {
+            String[] g = group(settingsGroup);
+            if (g == null) { settingsGroup = null; return settingsPage(); }
+            LinearLayout back = settingRow("‹  " + g[0], "", "Back to the seven groups (B).", v -> closeSettingsGroup());
+            ((TextView) back.getChildAt(0)).setTextColor(DIM);
+            col.addView(back);
+            col.addView(sectionsColumn(java.util.Arrays.copyOfRange(g, 2, g.length)));
+            return scroll(col);
+        }
+        EditText q = new EditText(this);
+        q.setSingleLine(true);
+        q.setHint("Find a setting: speed, CRT, second screen…");
+        q.setText(settingsQuery);
+        q.setTextSize(smallScreen ? 15 : 17);
+        q.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        helpOf.put(q, "Type part of a setting's name or what it does; the matching settings show below.");
+        col.addView(q, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout list = column();
+        col.addView(list);
+        fillSettingsList(list);
+        q.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int c, int d) { }
+            @Override public void onTextChanged(CharSequence s, int a, int c, int d) { }
+            @Override public void afterTextChanged(android.text.Editable s) {
+                if (s.toString().equals(settingsQuery)) return;
+                settingsQuery = s.toString();
+                fillSettingsList(list);
+                theme(list);
+            }
+        });
+        return scroll(col);
+    }
+
+    private String[] group(String title) {
+        for (String[] g : GROUPS) if (g[0].equals(title)) return g;
+        return null;
+    }
+
+    private void openSettingsGroup(String title) {
+        settingsGroup = title;
+        settingsQuery = "";
+        scrollY = 0;
+        shownPage = null;            // a new page: from its top
+        refresh();
+        View f = content.findViewWithTag("focus:row:‹  " + title);
+        if (f != null) f.post(() -> { View n = f.focusSearch(View.FOCUS_DOWN); (n != null && n != playButton ? n : f).requestFocus(); });
+    }
+
+    private void closeSettingsGroup() {
+        String was = settingsGroup;
+        settingsGroup = null;
+        shownPage = null;
+        refresh();
+        View f = content.findViewWithTag("focus:row:" + was);
+        if (f != null) f.post(f::requestFocus);
+    }
+
+    private void fillSettingsList(LinearLayout list) {
+        list.removeAllViews();
+        String q = settingsQuery.trim().toLowerCase(java.util.Locale.ROOT);
+        if (q.isEmpty()) {
+            for (String[] g : GROUPS) list.addView(settingRow(g[0], groupSummary(g[0]) + "  ›", g[1], v -> openSettingsGroup(g[0])));
+            return;
+        }
+        // search: every group's rows, and the Controls pages', those whose name or HELP has the words
+        java.util.Set<View> heads = new java.util.HashSet<>();
+        java.util.Map<String, java.util.List<View>> secs = classicSections(heads);
+        int found = 0;
+        for (java.util.Map.Entry<String, java.util.List<View>> e : secs.entrySet()) {
+            String where = groupOf(e.getKey());
+            LinearLayout tmp = column();
+            compactInto(e.getValue(), tmp, e.getKey(), heads);
+            java.util.List<View> kids = new java.util.ArrayList<>();
+            for (int i = 0; i < tmp.getChildCount(); i++) kids.add(tmp.getChildAt(i));
+            tmp.removeAllViews();
+            for (int i = 0; i < kids.size(); i++) {
+                View v = kids.get(i);
+                if (v.getVisibility() == View.GONE || v.getParent() != null) continue;   // a row's own choices go with the row
+                String name = v instanceof LinearLayout && v.getTag() instanceof String && ((String) v.getTag()).startsWith("focus:row:")
+                        ? ((String) v.getTag()).substring(10) : v instanceof Button ? ((Button) v).getText().toString() : null;
+                if (name == null) continue;
+                String hay = (name + " " + (helpOf.get(v) == null ? "" : helpOf.get(v)) + " " + e.getKey() + " " + where).toLowerCase(java.util.Locale.ROOT);
+                if (!hay.contains(q)) continue;
+                list.addView(v);
+                if (i + 1 < kids.size() && kids.get(i + 1).getVisibility() == View.GONE) list.addView(kids.get(i + 1));   // its choices
+                if (v instanceof LinearLayout && where != null) helpOf.put(v, join("(" + where + ")", helpOf.get(v)));
+                found++;
+            }
+        }
+        if (found == 0) list.addView(text("Nothing matches. Try another word.", 15, DIM));
+    }
+
+    /** Which page a classic section is on now. */
+    private String groupOf(String section) {
+        for (String[] g : GROUPS) for (int i = 2; i < g.length; i++) if (g[i].equals(section)) return "Settings > " + g[0];
+        if (section.equals("Controller")) return "Controls > Buttons";
+        if (section.equals("On-screen controls")) return "Controls > On-screen pad";
+        if (section.equals("Steam Cloud saves")) return "Saves > Steam Cloud";
+        return null;
+    }
+
+    /** What a group is set to now, in a few words. */
+    private String groupSummary(String g) {
+        String[] aspects = { "4:3", "Everything stretched", "16:9", "16:9 stretched", "4:3, battles full height" };
+        String[] renderers = { "Vulkan", "OpenGL ES" };
+        switch (g) {
+        case "Picture": return aspects[Math.max(0, Math.min(4, prefs.getInt("aspect", 2)))] + " · " + renderers[Math.max(0, Math.min(1, prefs.getInt("renderer", 0)))];
+        case "Speed and frame rate": return fpsName(fpsMode());
+        case "Game rules": return "EXP " + prefs.getInt("exp", 1) + "× · Draw " + prefs.getInt("draw", 1) + "×";
+        case "Second screen": return !prefs.getBoolean("bottom_screen", true) ? "Off" : prefs.getBoolean("ds_view", false) ? "DS view" : "Panels";
+        case "Sound and text": return prefs.getBoolean("menu_sounds", true) ? "Launcher sounds on" : "Launcher sounds off";
+        case "Start and updates": return prefs.getBoolean("quick_launch", false) ? "Quick Launch" : "Launcher first";
+        case "Storage": { int p = Storage.place(this); return p == Storage.CUSTOM ? "Custom folder" : p == 1 ? "SD card" : "Internal storage"; }
+        default: return "";
+        }
+    }
+
+    // ---- Play: the newest save, and the settings people change most ----
+
+    private View homePage() {
+        LinearLayout col = column();
+        TextView t = text("CONTINUE", smallScreen ? 12 : 13, ACCENT);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setLetterSpacing(0.06f);
+        col.addView(t);
+        String newest = newestSave();
+        col.addView(text(newest == null ? "No saves yet: Play starts a new game." : newest, smallScreen ? 18 : 24, TEXT));
+        ViewGroup row = buttonRow();
+        Button pb = button("Play", v -> play());
+        pb.setTextSize(smallScreen ? 18 : 22);
+        pb.setTypeface(Typeface.DEFAULT_BOLD);
+        pb.setEnabled(ready() && !busy);
+        pb.setTag("focus:home:play");
+        helpOf.put(pb, ready() ? "Starts the game. Start on the controller does the same from anywhere." : statusText);
+        row.addView(pb);
+        Button saves = small("Saves…", v -> show("states"));
+        helpOf.put(saves, "Your save states, and your saves on Steam Cloud.");
+        row.addView(saves);
+        col.addView(row);
+        col.addView(space(12));
+        TextView g = text("AT A GLANCE", smallScreen ? 12 : 13, ACCENT);
+        g.setTypeface(Typeface.DEFAULT_BOLD);
+        g.setLetterSpacing(0.06f);
+        col.addView(g);
+        String[][] glance = { { "Frame rate", "Speed and frame rate" }, { "Second screen", "Second screen" }, { "EXP and Draw", "Game rules" }, { "Display", "Picture" } };
+        for (String[] e : glance) {
+            String value = e[0].equals("Frame rate") ? fpsName(fpsMode()) : groupSummary(e[1]);
+            col.addView(settingRow(e[0], value + "  ›", "Settings > " + e[1], v -> { settingsQuery = ""; show("settings"); openSettingsGroup(e[1]); }));
+        }
+        return scroll(col);
+    }
+
+    /** "Centra - Lenown Plains · Slot 1, save 27 · 30:35": the save written last, or null. */
+    private String newestSave() {
+        File dir = new File(install.files, "save");
+        File best = null;
+        int bs = 0, bn = 0;
+        for (int s = 1; s <= SaveFiles.SLOTS; s++)
+            for (int n = 1; n <= SaveFiles.SAVES; n++) {
+                File f = SaveFiles.file(dir, s, n);
+                if (f.isFile() && (best == null || f.lastModified() > best.lastModified())) { best = f; bs = s; bn = n; }
+            }
+        if (best == null) return null;
+        String d = SaveFiles.describe(dir, bs, bn);
+        return SaveFiles.label(bs, bn) + (d == null || d.isEmpty() ? "" : "\n" + d);
+    }
+
+    // ---- Controls > Shortcuts: every button combination ----
+
+    private View shortcutsPage() {
+        LinearLayout col = column();
+        String[][] fixed = {
+            { "Faster / slower", "L3, then R1 / L1", "Steps the game's speed. Needs a Frame rate other than Original speed; limited by the screen's refresh rate." },
+            { "Speed on / off", "L3, then L2 or R2", "Switches the speed you chose on and off (Settings > Game rules > Speed button)." },
+            { "Random battles on / off", "L3, then Y", "While you play; the second screen's Battles button does the same." },
+            { "Battles at 15 / 30 FPS", "L3, then A", "Original speed or Fast battles, until the game closes." },
+            { "Skip a movie", "L3, then X  ·  or Start", "During a movie." },
+            { "Change the save-state slot", "Select + Left / Right", "Slots 1 to 10." },
+            { "Leave the game", "hold Select + Start", "Hold for a second." } };
+        TextView h = text("IN THE GAME", smallScreen ? 12 : 13, ACCENT);
+        h.setTypeface(Typeface.DEFAULT_BOLD);
+        h.setLetterSpacing(0.06f);
+        h.setPadding(dp(10), 0, 0, dp(2));
+        col.addView(h);
+        for (int i = 0; i < 2; i++) {
+            final boolean load = i == 1;
+            final String name = load ? "Load a state" : "Save a state";
+            String combo = ButtonMap.stateCombo(prefs, load);
+            col.addView(settingRow(name, combo == null ? "no button" : combo.replace("+", " + "),
+                    (load ? "Loads the current slot." : "Saves everything in the current slot.") + " A: choose the button pressed with Select.", v -> ff(new AlertDialog.Builder(this)
+                    .setTitle(name + ": Select and").setSingleChoiceItems(ButtonMap.STATE_NAMES, ButtonMap.stateButton(prefs, load), (d, w) -> {
+                        d.dismiss();
+                        ButtonMap.chooseState(prefs, load, w);
+                        refresh();
+                    }).setNegativeButton("Cancel", null).show())));
+        }
+        for (String[] f : fixed) {
+            LinearLayout r = settingRow(f[0], f[1], f[2] + " (fixed)", v -> { });
+            col.addView(r);
+        }
+        if (!FF7_CONTROLLER_EXTRAS) {
+            final String[] keys = { "Off", "Start", "L3", "R3" };
+            final int cur = Math.max(0, Math.min(3, prefs.getInt("panel_key", 0)));
+            col.addView(settingRow("Open the panels (one screen)", keys[cur],
+                    "Shows or hides the second screen's page over the game on a device with one screen. The game then doesn't get this button: Start is its pause, L3 starts the shortcuts above.",
+                    v -> ff(new AlertDialog.Builder(this).setTitle("Open the panels with").setSingleChoiceItems(keys, cur, (d, w) -> {
+                        d.dismiss();
+                        prefs.edit().putInt("panel_key", w).apply();
+                        refresh();
+                    }).setNegativeButton("Cancel", null).show())));
+        }
+        TextView n = text("The on-screen pad has an L3 button too: Controls > On-screen pad > Size and layout.", 14, DIM);
+        n.setPadding(dp(10), dp(12), 0, 0);
+        col.addView(n);
+        return scroll(col);
+    }
+
+
+    /** Every setting, built the way the one long Settings page was (until 0.4.27); the groups, the
+     *  Controls page and search take their sections from it (classicSections). */
+    private View classicSettings() {
         LinearLayout col = column();
         col.addView(heading("Updates"));
         Updater.Release up = Updater.available;
@@ -2167,8 +2734,7 @@ public class LauncherActivity extends Activity {
         android.widget.SeekBar sharp = new android.widget.SeekBar(this);
         sharp.setMax(10);
         sharp.setProgress(prefs.getInt("sharpen", 0));
-        Runnable sharpLabel = () -> sharpText.setText("Sharpen: " + (sharp.getProgress() == 0 ? "off" : sharp.getProgress() * 10 + "%")
-                + "\nMakes small details crisper, with hardly any work for the device. Works with Vulkan and OpenGL ES; the TV, Sharp monitor and Soft TV styles above don't use it");
+        Runnable sharpLabel = () -> sharpText.setText("Sharpen: " + (sharp.getProgress() == 0 ? "off" : sharp.getProgress() * 10 + "%"));
         sharp.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(android.widget.SeekBar b, int p, boolean user) {
                 if (user) prefs.edit().putInt("sharpen", p).apply();
@@ -2179,6 +2745,8 @@ public class LauncherActivity extends Activity {
         });
         sharpLabel.run();
         col.addView(sharpText);
+        col.addView(text("Makes small details crisper, with hardly any work for the device. Works with Vulkan and OpenGL ES; "
+                + "the TV, Sharp monitor and Soft TV styles above don't use it", 14, DIM));
         col.addView(sharp);
         col.addView(space(16));
         slangSection(col);
@@ -3726,6 +4294,10 @@ public class LauncherActivity extends Activity {
             try { startActivity(new Intent(Intent.ACTION_VIEW, Reports.issueUrl(this))); }
             catch (Exception e) { toastDialog("No browser to open " + Reports.ISSUES); }
         }));
+        col.addView(space(16));
+        Button quit = button("Quit FF8Recomp", v -> quitApp());   // GitHub #42; in the menu until 0.4.27
+        helpOf.put(quit, "Closes FF8Recomp.");
+        col.addView(quit);
         return scroll(col);
     }
 
@@ -4062,7 +4634,8 @@ public class LauncherActivity extends Activity {
         final int[] map = ButtonMap.read(prefs);
         for (int i = 0; i < ButtonMap.NAMES.length; i++) {
             final int b = i;
-            maps.addView(button(ButtonMap.NAMES[b] + (map[b] == b ? "" : "  works as  " + ButtonMap.NAMES[map[b]]), v ->
+            maps.addView(settingRow(ButtonMap.NAMES[b], map[b] == b ? "itself" : "works as " + ButtonMap.NAMES[map[b]],
+                    "What " + ButtonMap.NAMES[b] + " does in the game. Choosing one that is in use swaps the two.", v ->
                     new android.app.AlertDialog.Builder(this).setTitle(ButtonMap.NAMES[b] + " works as")
                             .setSingleChoiceItems(ButtonMap.NAMES, map[b], (d, which) -> {
                                 ButtonMap.choose(prefs, b, which);
@@ -4071,7 +4644,8 @@ public class LauncherActivity extends Activity {
                                 maps.getChildAt(b).requestFocus();
                             }).setNegativeButton("Cancel", null).show()));
         }
-        maps.addView(button("Reset the buttons", v -> { ButtonMap.reset(prefs); fillButtonMap(maps); }));
+        maps.addView(settingRow("Reset the buttons", "", "Every button back to what it does in the game.", v -> { ButtonMap.reset(prefs); fillButtonMap(maps); }));
+        theme(maps);
     }
 
     /** Settings > Controller: which buttons save and load a state (issue #14). */
@@ -4080,7 +4654,7 @@ public class LauncherActivity extends Activity {
         for (int i = 0; i < 2; i++) {
             final boolean load = i == 1;
             final String name = load ? "Load state" : "Save state", combo = ButtonMap.stateCombo(prefs, load);
-            rows.addView(button(name + ": " + (combo == null ? "no button" : combo), v ->
+            rows.addView(settingRow(name, combo == null ? "no button" : combo.replace("+", " + "), "The button pressed together with Select.", v ->
                     new android.app.AlertDialog.Builder(this).setTitle(name + ": Select and")
                             .setSingleChoiceItems(ButtonMap.STATE_NAMES, ButtonMap.stateButton(prefs, load), (d, which) -> {
                                 ButtonMap.chooseState(prefs, load, which);
@@ -4089,7 +4663,8 @@ public class LauncherActivity extends Activity {
                                 rows.getChildAt(load ? 1 : 0).requestFocus();   // the rows are new: the pad's place
                             }).setNegativeButton("Cancel", null).show()));
         }
-        rows.addView(button("Swap save and load", v -> { ButtonMap.swapState(prefs); fillStateButtons(rows); rows.getChildAt(2).requestFocus(); }));
+        rows.addView(settingRow("Swap save and load", "", "The save and load buttons change places.", v -> { ButtonMap.swapState(prefs); fillStateButtons(rows); rows.getChildAt(2).requestFocus(); }));
+        theme(rows);
     }
 
     private int boosterSpeed() {
@@ -4852,11 +5427,37 @@ public class LauncherActivity extends Activity {
             return super.dispatchKeyEvent(new KeyEvent(e.getDownTime(), e.getEventTime(), e.getAction(), KeyEvent.KEYCODE_DPAD_CENTER, e.getRepeatCount()));
         if (code == KeyEvent.KEYCODE_BUTTON_B)
             return super.dispatchKeyEvent(new KeyEvent(e.getDownTime(), e.getEventTime(), e.getAction(), KeyEvent.KEYCODE_BACK, e.getRepeatCount()));
+        if (code == KeyEvent.KEYCODE_DPAD_RIGHT && e.getAction() == KeyEvent.ACTION_DOWN && getCurrentFocus() != null
+                && isInside(getCurrentFocus(), mainMenu)) {             // from the menu into the page: its first row
+            View f = firstFocusable(content);
+            boolean ok = f != null && f.requestFocus();
+            if (ok) { lastNavKey = System.currentTimeMillis(); return true; }
+        }
+        if (code == KeyEvent.KEYCODE_BUTTON_L1 || code == KeyEvent.KEYCODE_BUTTON_R1) {   // the page's tabs
+            if (e.getAction() == KeyEvent.ACTION_UP) switchTab(code == KeyEvent.KEYCODE_BUTTON_R1 ? 1 : -1);
+            return true;
+        }
         if (code == KeyEvent.KEYCODE_BUTTON_START) {
             if (e.getAction() == KeyEvent.ACTION_UP) play();
             return true;
         }
         return super.dispatchKeyEvent(e);
+    }
+
+    private static boolean isInside(View v, View group) {
+        for (View p = v; p != null; p = p.getParent() instanceof View ? (View) p.getParent() : null) if (p == group) return true;
+        return false;
+    }
+
+    /** The first view a controller can stop on in g, top to bottom. */
+    private static View firstFocusable(View g) {
+        if (g.getVisibility() != View.VISIBLE) return null;
+        if (g.isFocusable() && g.isEnabled() && !(g instanceof ScrollView)) return g;
+        if (g instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) g).getChildCount(); i++) {
+            View f = firstFocusable(((ViewGroup) g).getChildAt(i));
+            if (f != null) return f;
+        }
+        return null;
     }
 
     private static boolean isNav(int code) {
@@ -4889,11 +5490,11 @@ public class LauncherActivity extends Activity {
     private android.graphics.drawable.Drawable window(int top, int bottom, int cornerDp) {
         GradientDrawable fill = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[] { top, bottom });
         fill.setCornerRadius(dp(cornerDp));
-        fill.setStroke(dp(2), 0xFFFBEBDD);
+        fill.setStroke(dp(2), 0xFFBDBDBD);
         GradientDrawable inner = new GradientDrawable();
         inner.setColor(0);
         inner.setCornerRadius(Math.max(0, dp(cornerDp) - dp(2)));
-        inner.setStroke(Math.max(1, dp(1)), 0xFF8A4B22);
+        inner.setStroke(Math.max(1, dp(1)), 0xFF1A1A1A);
         android.graphics.drawable.LayerDrawable l = new android.graphics.drawable.LayerDrawable(
                 new android.graphics.drawable.Drawable[] { fill, inner });
         l.setLayerInset(1, dp(2), dp(2), dp(2), dp(2));
@@ -5045,7 +5646,7 @@ public class LauncherActivity extends Activity {
         b.setTextSize(smallScreen ? 13 : 16);
         b.setSingleLine(true);
         b.setTextColor(new android.content.res.ColorStateList(
-                new int[][] { { -android.R.attr.state_enabled }, {} }, new int[] { 0xFFC39A7C, TEXT }));
+                new int[][] { { -android.R.attr.state_enabled }, {} }, new int[] { 0xFF8E8E8E, TEXT }));
         shadow(b);
         b.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
         b.setBackground(null);
@@ -5060,6 +5661,10 @@ public class LauncherActivity extends Activity {
         b.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 dp(which == null ? (smallScreen ? 34 : 42) : (smallScreen ? 28 : 34))));
         if (which != null) nav.put(which, b);
+        if ("home".equals(which)) {
+            b.setOnClickListener(v -> play());
+            b.setOnFocusChangeListener((v, has) -> { if (has && !page.equals("home") && System.currentTimeMillis() - lastNavKey < 600) show("home"); });
+        }
         return b;
     }
 
@@ -5077,14 +5682,14 @@ public class LauncherActivity extends Activity {
         if (v instanceof CheckBox || v instanceof RadioButton) {
             android.widget.CompoundButton c = (android.widget.CompoundButton) v;
             c.setButtonTintList(new android.content.res.ColorStateList(
-                    new int[][] { { android.R.attr.state_checked }, {} }, new int[] { ACCENT, 0xFFFBEBDD }));
+                    new int[][] { { android.R.attr.state_checked }, {} }, new int[] { ACCENT, 0xFFBDBDBD }));
             c.setTextColor(TEXT);
             shadow(c);
             // a clear mark on the one the controller is on (a faint ripple was all there was:
             // mod options could not be told apart with a D-pad, GitHub #47)
             GradientDrawable hot = new GradientDrawable();
             hot.setColor(0x40FFFFFF);
-            hot.setStroke(Math.max(1, dp(1)), 0xFFFBEBDD);
+            hot.setStroke(Math.max(1, dp(1)), 0xFFBDBDBD);
             hot.setCornerRadius(dp(6));
             android.graphics.drawable.StateListDrawable sl = new android.graphics.drawable.StateListDrawable();
             sl.addState(new int[] { android.R.attr.state_focused }, hot);
@@ -5095,7 +5700,7 @@ public class LauncherActivity extends Activity {
             EditText e = (EditText) v;
             e.setTextColor(TEXT);
             e.setHintTextColor(DIM);
-            e.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFFFBEBDD));
+            e.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFFBDBDBD));
         } else if (v instanceof ViewGroup) {
             ViewGroup g = (ViewGroup) v;
             for (int i = 0; i < g.getChildCount(); i++) theme(g.getChildAt(i));
@@ -5201,7 +5806,7 @@ public class LauncherActivity extends Activity {
         b.setAllCaps(false);
         b.setTextSize(smallScreen ? 15 : 17);
         b.setTextColor(new android.content.res.ColorStateList(
-                new int[][] { { -android.R.attr.state_enabled }, {} }, new int[] { 0xFFC39A7C, Color.WHITE }));
+                new int[][] { { -android.R.attr.state_enabled }, {} }, new int[] { 0xFF8E8E8E, Color.WHITE }));
         shadow(b);
         b.setStateListAnimator(null);
         android.graphics.drawable.StateListDrawable sl = new android.graphics.drawable.StateListDrawable();

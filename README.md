@@ -31,8 +31,8 @@ bottom screen is the companion.
 | **World map** | **Load screen**: the Remastered's HD portraits |
 | ![The launcher's Get mods page, browsing the Junction VIII catalog](docs/images/launcher-get-mods.jpg) | ![The launcher's Mods page with two mods on](docs/images/launcher-mods.jpg) |
 | **Get mods**: browse and install from the Junction VIII catalogs | **Mods**: turn mods on and off, set their order and options |
-| ![The launcher's Game files page](docs/images/launcher-game-files.jpg) | ![The launcher's Settings page: frame rate and performance](docs/images/launcher-settings.jpg) |
-| **Game files**: import, rebuild, or repair from Steam | **Settings**: frame rate, performance, display and language |
+| ![The launcher's Settings: seven groups, each with what it is set to](docs/images/0.4.28/launcher-settings-groups.jpg) | ![The launcher's Controls: every button combination on one page](docs/images/0.4.28/launcher-shortcuts.jpg) |
+| **Settings**: seven groups, each showing what it is set to, and search | **Controls**: every button combination in one place |
 
 <p align="center"><img src="docs/images/0.4.25/ds-view-battle.jpg" width="760" alt="The DS view in battle: Zell's and a Fastitocalon's Triple Triad cards on the bottom screen, with the commands between them"><br>
 <b>DS view</b> (Settings > Screen > Second screen style): the bottom screen as if FF8 had come out on DS, drawn with your own copy's art. Your party is a Triple Triad hand (a card turns red in danger), the area lies on the card table, the world is a globe, and battles are fought between your card and the enemy's, with what hurts it and what it carries to draw</p>
