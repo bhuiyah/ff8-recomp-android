@@ -735,6 +735,29 @@ repository.
   battle_menu_full on, the battle opened in the full view (header, tabs, enemy, party, deck, Close).
   Not tested: the Limit button beside Attack (no Limit was ready).
 
+## 2026-12-20: 0.4.33 -- the Boost counter is back (#39); Draw by touch, the command window and a GF's box (#38)
+- #39: with the bottom-screen battle menu leaving the game's windows off the top screen, a GF's Boost counter (the
+  hand, its X and the number, x 496-574, y 372-420) was left off too: it lies in the HP list's place. While Select
+  is held the game draws none of its windows (from the frame after the press), so what it draws there then is the
+  counter and nothing is left off (companion_render.cpp g_select_frames; held buttons: [0x1D6D490] + 0x10, 0x0100 =
+  Select). Same in both modes (a menu open on the bottom screen, or only the HP list hidden).
+- #38, Draw by touch took the first spell and Stock by itself, and the command window came back on the top screen:
+  both from guessing "a target is being chosen" by the game's hand. The hand is not drawn while some actions play
+  and can sit low, over the windows; and after the choice the target window still names the enemy while Draw's
+  spells come up (states 0xB, 0xC), so the steering's OK went on. A command's own routine runs in window slot 2
+  (0x4B9AD0 registers it; 0x1D76650 = the routine) with its state at 0x1D768D0: Draw 0x4ADDB0 (3 choosing the enemy,
+  0xE the spell, 0x17 Stock or Cast, 0x1C Cast's target), Attack 0x4C7090 (1 choosing). battle_menu_ff8.cpp
+  choosing_target(). The numbers are per routine: Attack's 1 is not Draw's 1, so always look at the routine first.
+- #38, a GF being called: its box (x 244-508, y 358 + 30 * row, sliding in from 268) was cut in half by the HP
+  list's rule (x >= 340). Its row's record says it is up (0x1D76928 + 0x6C * row: +0x3C the slide, +4 the GF's
+  savemap entry, +0x30 max HP, +0x32 HP, +0x40 / +0x42 time all / left). All of it is left off now, and the top
+  screen's BattleHud shows the GF's name, HP and time left (blue) in its caller's row (snapshot party "gfc").
+- env.txt FF8_BM_TRACE=1: ff8.log gets the menu's memory and the flat quads in the windows' band, on change.
+- Thor (Remastered, DS view, slot1 save30): Boost counter seen with Ifrit's and Quezacotl's summons (before: none;
+  control with the setting off: shown); Draw by touch during Ifrit's animation and during attacks went target ->
+  spell -> Stock one tap each; Attack by touch, and Back from it; all three party members calling GFs with no menu
+  open: 8 frames a second of the video, no box. Not tested: 2013 (the same exe), Cast's target by touch after the fix.
+
 ## 2026-12-20: 0.4.32 -- the command window no longer flashes on the top screen (#38)
 - With the bottom-screen battle menu on (Panels or DS view) and its "leave the game's windows off the top screen",
   each turn's command window showed on the top screen for a moment. The top screen dropped the game's windows only

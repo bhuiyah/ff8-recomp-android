@@ -397,6 +397,17 @@ std::string ff8_companion_snapshot() {
         snprintf(b, sizeof b, "%s{\"id\":%u,\"lv\":%u,\"hp\":%u,\"mhp\":%u,\"atb\":%d,", first ? "" : ",", id, lv, hp, mhp, atb);
         j += b;
         kv(j, "name", char_name(sm, id));
+        if (mode == MODE_BATTLE) {   // a GF being called takes the hits in its caller's place: the row's record of the
+            uint8_t r[0x6C];         // game's HP list has it (+4 its savemap entry, +0x30 max HP, +0x32 HP, +0x3C its
+            if (safe_read(0x1D76928 + 0x6C * slot, r, sizeof r) && r[0x3C]) {   // box's slide, +0x40 / +0x42 the time: all, left)
+                uint32_t e; uint16_t v[2]; memcpy(&e, r + 4, 4); memcpy(v, r + 0x30, 4);
+                for (int g = 0; g < G_FORCE_NUM; g++) {
+                    if (e != (uint32_t)(uintptr_t)&sm->gfs[g] || !v[0]) continue;
+                    snprintf(b, sizeof b, "\"gfc\":{\"hp\":%u,\"mhp\":%u,\"left\":%d,\"n\":\"", v[1], v[0], r[0x40] ? std::min(100, r[0x42] * 100 / r[0x40]) : 0);
+                    j += b; j += text((const char *)sm->gfs[g].name, 12); j += "\"},";
+                }
+            }
+        }
         if (full) {   // HP Str Vit Mag Spr Spd Eva Hit Luck, in the order of the game's Junction page
             snprintf(b, sizeof b, "\"st\":[%u,%u,%u,%u,%u,%u,%u,%u,%u],", full, rec[0x1BB], rec[0x1BC], rec[0x1BD], rec[0x1BE],
                      rec[0x1BF], rec[0x1C1], rec[0x1C2], rec[0x1C0]);

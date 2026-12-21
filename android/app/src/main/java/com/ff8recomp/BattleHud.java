@@ -128,14 +128,18 @@ final class BattleHud extends View {
             JSONObject m = party.optJSONObject(i);
             if (m == null) continue;
             float y = py + i * prow;
-            int hp = m.optInt("hp"), mhp = Math.max(1, m.optInt("mhp"));
+            // a GF being called stands in for its caller, as in the game's own list: its name, its HP, the time left
+            JSONObject gf = m.optJSONObject("gfc");
+            JSONObject w = gf != null ? gf : m;
+            int hp = w.optInt("hp"), mhp = Math.max(1, w.optInt("mhp"));
             double f = (double) hp / mhp;
             boolean lit = (hand & (1 << i)) != 0;
-            label(c, (lit ? "▸ " : "") + m.optString("name"), px, y + 32 * s, 32 * s, pw * 0.62f, lit ? GOLD : WHITE, Paint.Align.LEFT);
+            label(c, (lit ? "▸ " : "") + (gf != null ? gf.optString("n") : m.optString("name")), px, y + 32 * s, 32 * s, pw * 0.62f, lit ? GOLD : WHITE, Paint.Align.LEFT);
             label(c, String.valueOf(hp), px + pw, y + 32 * s, 32 * s, pw * 0.38f, f <= 0.25 ? LOW : WHITE, Paint.Align.RIGHT);
             bar(c, px, y + 44 * s, pw, 7 * s, f, hpColor(f), s);
             int atb = m.optInt("atb", -1);
-            if (atb >= 0) bar(c, px, y + 55 * s, pw, 3.5f * s, atb / 65535.0, 0xFFF0E070, s);
+            if (gf != null) bar(c, px, y + 55 * s, pw, 3.5f * s, gf.optInt("left") / 100.0, 0xFF7FB8FF, s);
+            else if (atb >= 0) bar(c, px, y + 55 * s, pw, 3.5f * s, atb / 65535.0, 0xFFF0E070, s);
         }
     }
 

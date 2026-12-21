@@ -105,6 +105,21 @@ bool menu_open(int *slot) {
     return rd<int16_t>(k_open) != 0 && *slot < 3;
 }
 
+// A command's own routine runs in window slot 2 (0x4B9AD0 puts it there: 0x1D76628 + 0x14 * 2) and keeps
+// its state in the list's place, each with its own numbers:
+//   Draw 0x4ADDB0 (switch at 0x4ADEFA)   3 choosing the enemy, 6-0xD its spells coming up, 0xE choosing the
+//                                        spell, 0x17 Stock or Cast, 0x1C choosing Cast's target
+//   Attack 0x4C7090 (and what else only asks for a target)   1 choosing it, 2 on: chosen
+constexpr uint32_t k_proc = 0x1D76650, k_proc_draw = 0x4ADDB0, k_proc_target = 0x4C7090;
+// 1 a target is being chosen, 0 not, -1 the command's routine is another one (it does not say)
+int choosing_target() {
+    if (rd<uint8_t>(k_state) != 0x16) return -1;
+    const uint32_t proc = rd<uint32_t>(k_proc), v = rd<uint32_t>(k_list);
+    if (proc == k_proc_draw) return v == 3 || v == 0x1C;
+    if (proc == k_proc_target) return v == 1;
+    return -1;
+}
+
 bool list_open() { return rd<uint32_t>(k_list) > 0x400000 && rd<uint8_t>(k_list + 0x14) == 4; }
 
 extern "C" int ff8_hand_seen(float *x, float *y);   // companion_render.cpp
@@ -116,10 +131,16 @@ extern "C" int ff8_hand_seen(float *x, float *y);   // companion_render.cpp
 // hand the game draws over the party side is not the one recognised here (seen 2026-12-01: Attack ->
 // a party member, the hand moved to the party and was no longer found).
 bool targeting(uint16_t *cur, uint16_t *can, bool steering = false) {
+    // Draw and Attack say themselves whether a target is being chosen. The hand is not enough: it can sit
+    // low, over the windows, and is not drawn at all while some actions play; and the target window still
+    // names the enemy while Draw's spells come up (GitHub #38: the command window came back to the top screen,
+    // and the next OKs of the steering took the first spell and Stock).
+    const int choosing = choosing_target();
+    if (choosing == 0) return false;
     float hx, hy;
     // (a list waiting for its target says so itself: +0x14 is 9; a KO'd target's hand sits low, near the windows)
     const bool list_waits = rd<uint32_t>(k_list) > 0x400000 && rd<uint8_t>(k_list + 0x14) == 9;
-    if (!steering && !list_waits && (ff8_hand_seen(&hx, &hy) > 4 || hy > 316.0f)) return false;
+    if (!steering && !list_waits && choosing != 1 && (ff8_hand_seen(&hx, &hy) > 4 || hy > 316.0f)) return false;
     const unsigned idx = rd<uint8_t>(k_tgt_index);
     if (idx > 3) return false;
     const uint32_t w = k_tgt_windows + k_tgt_stride * idx;
@@ -192,8 +213,27 @@ extern "C" int ff8_bm_covers() {
     // the command window opening (states 2, 4, 5 seen on the Thor, a frame each, before 7): its first frames
     // are drawn already, and the bottom screen shows the commands next
     if (st >= 1 && st < 7) return 1;
+    if (choosing_target() >= 0) return 1;     // Draw and Attack, the moments between their windows too
     const std::string v = bm_view(st, rd<uint32_t>(k_list));
     return v == "cmd" || v == "tgt" || v == "magic" || v == "item" || v == "gf" || v == "draw" || v == "stock";
+}
+
+// FF8_BM_TRACE=1 (env.txt): what the battle menu's memory says, whenever it changes (debugging)
+extern "C" void ff8_bm_trace(const char *draws) {
+    const uint32_t pad = rd<uint32_t>(0x1D6D490);
+    char b[400];
+    int slot; const bool open = menu_open(&slot);
+    const uint32_t w = k_tgt_windows + k_tgt_stride * (rd<uint8_t>(k_tgt_index) & 3);
+    float hx, hy; const int age = ff8_hand_seen(&hx, &hy);
+    snprintf(b, sizeof b, "open %d slot %d st %X list %X/%X a5A %X pad %04X tgt %u:%X,%X,%X hand %d@%d view %s", (int)open, slot,
+             rd<uint8_t>(k_state), rd<uint32_t>(k_list), rd<uint8_t>(k_list + 4), rd<uint8_t>(0x1D7675A),
+             pad > 0x400000 ? rd<uint16_t>(pad + 0x10) : 0, rd<uint8_t>(k_tgt_index), rd<uint16_t>(w + 2), rd<uint16_t>(w + 0xC),
+             rd<uint16_t>(w + 0xE), age > 4 ? -1 : 0, age > 4 ? 0 : (int)hy, bm_view(rd<uint8_t>(k_state), rd<uint32_t>(k_list)));
+    static std::string last;
+    std::string now = std::string(b) + " |" + draws;
+    if (now == last) return;
+    last = now;
+    std::fprintf(stderr, "[bmt] %s\n", now.c_str());
 }
 
 // The menu for the panels' snapshot (companion_ff8.cpp): "bm":{...}, in battle only.

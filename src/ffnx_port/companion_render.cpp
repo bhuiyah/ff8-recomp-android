@@ -61,6 +61,12 @@ std::atomic<int64_t> g_bm_seen_ms{ 0 };
 constexpr float k_status_x0 = 340.0f;
 std::atomic<int64_t> g_status_seen_ms{ 0 };
 bool g_hiding, g_hiding_status, g_drop;
+int g_select_frames;                      // frames Select has been held (its windows go a frame after the press)
+// The buttons the battle's menus see (the PS1 pad's bits): 0x1D6D490 -> +0x10 held; 0x0100 is Select
+bool ff8_select_held() {
+    const uint32_t pad = *(const volatile uint32_t *)(uintptr_t)0x1D6D490;
+    return pad > 0x400000 && (*(const volatile uint16_t *)(uintptr_t)(pad + 0x10) & 0x0100);
+}
 bgfx::FrameBufferHandle g_drop_fb = BGFX_INVALID_HANDLE;
 
 int64_t now_ms() {
@@ -206,6 +212,7 @@ static void read_companion_settings() {
     std::fprintf(stderr, "[companion] battle windows: %s\n", !g_enabled ? "off" : g_force_whole ? "whole strip" : "split");
 }
 
+static void ff8_bm_trace_frame(bool battle);
 void ffnx_companion_frame_begin() {
     static bool settings_read;
     if (!settings_read) { settings_read = true; read_companion_settings(); }
@@ -228,6 +235,7 @@ void ffnx_companion_frame_begin() {
         }
     }
     struct game_mode *m = getmode_cached();
+    ff8_bm_trace_frame(m && m->driver_mode == MODE_BATTLE);
     g_active = g_enabled && !ff8 && bgfx::isValid(g_fb) && m && m->driver_mode == MODE_BATTLE;   // FF8: never (its windows stay on top, or are hidden)
     g_route = false;
     g_extra = 0;
@@ -238,6 +246,7 @@ void ffnx_companion_frame_begin() {
     g_wide = g_force_whole || g_wide_hold > 0;
     g_wide_seen = false;
     g_drop = false;
+    g_select_frames = ff8 && m && m->driver_mode == MODE_BATTLE && ff8_select_held() ? g_select_frames + 1 : 0;
     g_hiding = !g_active && m && m->driver_mode == MODE_BATTLE && now_ms() - g_bm_seen_ms.load() < 500;
     g_hiding_status = !g_active && !g_hiding && m && m->driver_mode == MODE_BATTLE && now_ms() - g_status_seen_ms.load() < 500;
     // The bottom screen's menu is on (it hid the status list lately) and the game's menu has just come to
@@ -285,19 +294,54 @@ extern "C" int ff8_hand_seen(float *x, float *y) {
     return age > 1000 ? 1000 : (int)age;
 }
 
+// FF8_BM_TRACE=1: the flat quads in the windows' band, a frame at a time (battle_menu_ff8.cpp prints them)
+extern "C" void ff8_bm_trace(const char *draws) __attribute__((weak));
+namespace {
+bool trace_on() { static const bool on = std::getenv("FF8_BM_TRACE") != nullptr; return on; }   // (env.txt is read before the first frame)
+std::string g_trace_draws;
+void trace_draw(const struct nvertex *v, uint32_t n) {
+    float ax = 1e9f, ay = 1e9f, bx = -1e9f, by = -1e9f;
+    for (uint32_t i = 0; i < n; i++) {
+        if (v[i]._.y < k_hide_y0 - 0.5f || v[i].color.w < 0.5f) return;
+        ax = std::min(ax, v[i]._.x); bx = std::max(bx, v[i]._.x); ay = std::min(ay, v[i]._.y); by = std::max(by, v[i]._.y);
+    }
+    char b[64];
+    snprintf(b, sizeof b, " %u:%.0f,%.0f-%.0f,%.0f", (unsigned)n, ax, ay, bx, by);
+    if (g_trace_draws.size() < 1500) g_trace_draws += b;
+}
+}  // namespace
+
+// While a GF is being called, its box (name, HP, the time left) lies over its caller's row of the HP list
+// and reaches further left: x 244-508, y 358 + 30 * row, 30 high (sliding in from 268). Leaving off only
+// what is right of k_status_x0 cut it in half (GitHub #38). The row's record says it is up: 0x1D76928 +
+// 0x6C * row, +0x3C its slide (0 no box, to 0x40). The BattleHud shows the GF in its caller's place.
+namespace {
+bool in_gf_box(float x, float y) {
+    if (x < 240.0f) return false;
+    for (int row = 0; row < 3; row++)
+        if (*(const volatile uint8_t *)(uintptr_t)(0x1D76928 + 0x6C * row + 0x3C) &&
+            y >= 357.0f + 30.0f * row && y <= 389.0f + 30.0f * row) return true;
+    return false;
+}
+}  // namespace
+
 void ffnx_companion_route_2d(const struct nvertex *v, uint32_t n) {
     g_route = false;
     if (!v || !n) return;
     if (n == 4) { if (ff8) track_hand_ff8(v); else track_hand(v); }
     if (!g_active) {
+        if (trace_on()) trace_draw(v, n);
         if (!g_hiding && !g_hiding_status) return;
+        // Select held: the game draws none of its windows. What it draws here then is a GF's Boost counter
+        // (the hand and its number, at the right), and that has to be seen (GitHub #39).
+        if (g_select_frames >= 2 && ff8_select_held()) return;
         // only the windows: flat 2D (rhw 1). FF8 draws its battle ground pre-transformed too
         // (rhw near 0), and that stays.
         for (uint32_t i = 0; i < n; i++)
             if (v[i]._.y < k_hide_y0 - 0.5f || v[i].color.w < 0.5f) return;
-        if (g_hiding_status)                  // between turns: the HP / ATB list at the right only
-            for (uint32_t i = 0; i < n; i++)
-                if (v[i]._.x < k_status_x0) return;
+        if (g_hiding_status)                  // between turns: the HP / ATB list at the right only,
+            for (uint32_t i = 0; i < n; i++)  // and all of a GF's box while one is being called
+                if (v[i]._.x < k_status_x0 && !in_gf_box(v[i]._.x, v[i]._.y)) return;
         g_route = g_drop = true;              // a battle window: not on the top screen
         return;
     }
@@ -409,4 +453,9 @@ extern "C" void ff7_companion_battle_tick() {
     if (s.tx < g_hand_x - 4.0f) { press(PAD_LEFT, false); return; }
     if (s.tx > tip + 90.0f) { press(PAD_RIGHT, false); return; }
     press(PAD_OK, true);
+}
+
+static void ff8_bm_trace_frame(bool battle) {
+    if (trace_on() && battle && ff8_bm_trace) ff8_bm_trace(g_trace_draws.c_str());
+    g_trace_draws.clear();
 }
