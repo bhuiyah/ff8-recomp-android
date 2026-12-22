@@ -49,7 +49,7 @@ public class CompanionView extends View {
     private static native void nativeBattleTap(float x, float y);
     private static native void nativeBattleBack();
 
-    static final int CMD_SPEED = 1, CMD_SAVE = 2, CMD_LOAD = 3, CMD_BATTLES = 4, CMD_BPLUS = 5, CMD_FPS = 6;   // companion.cpp / boosters.cpp
+    static final int CMD_SPEED = 1, CMD_SAVE = 2, CMD_LOAD = 3, CMD_BATTLES = 4, CMD_BPLUS = 5, CMD_FPS = 6, CMD_LEAVE = -1 /* handled here */;   // companion.cpp / boosters.cpp
     private static final int PAD_Y = 0x8000;   // Triangle: the game's main menu
 
     // FF7's menu colours
@@ -85,6 +85,7 @@ public class CompanionView extends View {
         new Button("Battles", "🛡", CMD_BATTLES, 0),
         new Button("Battle+", "✚", CMD_BPLUS, 0),
         new Button("Battle FPS", "🎞", CMD_FPS, 0),      // FF8 (#25): Original speed <-> Fast battles
+        new Button("Leave", "⏏", CMD_LEAVE, 0),          // FF9Recomp #123: last; it asks first (FF8's panels have no Extras tab)
     };
     private Button pressed;
     // Settings > Screen > Second screen buttons (requested in the comments): off, the panels
@@ -157,6 +158,12 @@ public class CompanionView extends View {
     private long seenSince;
     private android.animation.ValueAnimator dimAnim;
 
+    // FF9Recomp #123 (FF7Recomp 2.0.69): the guide's book can be left off, and the game left from here
+    private boolean guideButton = true;
+    boolean guideButton() { return guideButton; }
+    private Runnable onLeave;
+    void setOnLeave(Runnable r) { onLeave = r; }
+    void leaveTap() { if (onLeave != null) onLeave.run(); }
     private boolean dimScenes = true;    // Settings > Screen > Dim the panels in cutscenes (FF7Recomp #141); off: always lit
 
     private void updateDim(boolean cine) {
@@ -205,6 +212,7 @@ public class CompanionView extends View {
         android.content.SharedPreferences lp = c.getSharedPreferences("launcher", Context.MODE_PRIVATE);
         missOn = lp.getBoolean("missables", true);   // Settings > Screen
         dimScenes = lp.getBoolean("panel_dim", true);
+        guideButton = lp.getBoolean("guide_button", true);   // FF9Recomp #123: Settings > Screen
         missTestSc = lp.getInt("miss_test_sc", 0);
         final Context app = c.getApplicationContext();
         new Thread(() -> {
@@ -576,7 +584,9 @@ public class CompanionView extends View {
             drawHideButton(c, hideBox, u);
             if (hideAtLeft) l = hideBox.right - 6 * u; else rr = hideBox.left - 6 * u;
         } else hideBox.setEmpty();
-        {                              // the book, top right: Pixel Guide on this screen
+        if (!guideButton) {            // left off (Settings): an empty box at the edge, the rest moves up to it
+            bookBox.set(rr - 14 * u, t + 12 * u, rr - 14 * u, t + 12 * u);
+        } else {                       // the book, top right: Pixel Guide on this screen
             float s = (nar ? 72 * u : h) - 24 * u, bw = s * 1.25f;
             bookBox.set(rr - 14 * u - bw, t + 12 * u, rr - 14 * u, t + 12 * u + s);
             if (bookPressed) {
@@ -1818,14 +1828,22 @@ public class CompanionView extends View {
         int fps = state.optInt("fpsmode", -1);
         for (Button b : buttons) {
             if (ff8() ? b.cmd == CMD_BPLUS || (b.cmd == CMD_FPS && fps != 1 && fps != 2) : b.cmd == CMD_FPS) b.box.setEmpty();
+            else if (b.cmd == CMD_LEAVE && onLeave == null) b.box.setEmpty();
             else shown.add(b);
         }
         int rows = narrow() ? 2 : 1, per = (shown.size() + rows - 1) / rows;
-        float bw = (W - 2 * pad - gap * (per - 1)) / per, bh = (deckH - gap * (rows - 1)) / rows;
+        float bh = (deckH - gap * (rows - 1)) / rows, x = pad, bw = 0;
         for (int i = 0; i < shown.size(); i++) {
             Button b = shown.get(i);
-            float l = pad + (i % per) * (bw + gap), top = deckT + (i / per) * (bh + gap);
-            b.box.set(l, top, l + bw, top + bh);
+            if (i % per == 0) {            // a row: Leave is narrower (0.7), so the others' words fit
+                float w = 0;
+                for (int j = i; j < Math.min(shown.size(), i + per); j++) w += shown.get(j).cmd == CMD_LEAVE ? 0.7f : 1f;
+                bw = (W - 2 * pad - gap * (per - 1)) / Math.max(w, per - 0.3f);
+                x = pad;
+            }
+            float l = x, top = deckT + (i / per) * (bh + gap), bwi = b.cmd == CMD_LEAVE ? bw * 0.7f : bw;
+            x += bwi + gap;
+            b.box.set(l, top, l + bwi, top + bh);
             boolean on = (b.cmd == CMD_SPEED && state.optInt("speed", 1) > 1)
                     || (b.cmd == CMD_BATTLES && state.optInt("noenc") == 1)
                     || (b.cmd == CMD_BPLUS && state.optInt("bplus") == 1)
@@ -1842,7 +1860,7 @@ public class CompanionView extends View {
             emoji.setTextSize(30 * u);
             emoji.setColor(WHITE);
             c.drawText(b.icon, b.box.centerX(), b.box.top + bh * 0.40f, emoji);
-            fitLabel(c, t, b.box.centerX(), b.box.top + bh * 0.80f, 30 * u, bw - 12 * u, WHITE, Paint.Align.CENTER);
+            fitLabel(c, t, b.box.centerX(), b.box.top + bh * 0.80f, 30 * u, b.box.width() - 12 * u, WHITE, Paint.Align.CENTER);
         }
     }
 
@@ -2228,7 +2246,7 @@ public class CompanionView extends View {
         JSONArray party = state.optJSONArray("party");
         int np = party == null || compact ? 0 : party.length();
         float othersW = compact ? 0 : Math.min(300 * u, strip.width() * 0.34f);
-        if (compact) {                       // the guide's book at the strip's right: one tap in battle
+        if (compact && guideButton) {        // the guide's book at the strip's right: one tap in battle
             float bs = sh - 36 * u, bw = bs * 1.25f;
             RectF book = new RectF(strip.right - 18 * u - bw, strip.top + 18 * u, strip.right - 18 * u, strip.bottom - 18 * u);
             if (bmPressed != null && bmPressed.kind == BM_GUIDE) {
@@ -2764,6 +2782,7 @@ public class CompanionView extends View {
         // in a battle is a plain cancel; FF7's Back steps its battle windows (companion_render.cpp)
         final int pad = ff8() && b.pad == PAD_Y ? (battleNow ? 0x8000 : 0x2000) : b.pad;
         if (!ff8() && battleNow && b.pad == PAD_Y) { nativeBattleBack(); return; }
+        if (b.cmd == CMD_LEAVE) { leaveTap(); return; }
         if (pad != 0) {
             // held long enough for the game to see it (it reads the pad once per frame)
             nativeTap(pad);

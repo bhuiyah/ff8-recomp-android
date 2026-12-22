@@ -2346,7 +2346,7 @@ public class LauncherActivity extends Activity {
             { "Battles at 15 / 30 FPS", "L3, then A", "Original speed or Fast battles, until the game closes." },
             { "Skip a movie", "L3, then X  ·  or Start", "During a movie." },
             { "Change the save-state slot", "Select + Left / Right", "Slots 1 to 10." },
-            { "Leave the game", "hold Select + Start", "Hold for a second." } };
+            { "Leave the game", "hold Select + Start", "Hold for a second. Also on the second screen: More (DS view) or Leave at the end of the panels' buttons." } };
         TextView h = text("IN THE GAME", smallScreen ? 12 : 13, ACCENT);
         h.setTypeface(Typeface.DEFAULT_BOLD);
         h.setLetterSpacing(0.06f);
@@ -2821,6 +2821,14 @@ public class LauncherActivity extends Activity {
             dimBox.setChecked(prefs.getBoolean("panel_dim", true));
             dimBox.setOnCheckedChangeListener((b, on) -> prefs.edit().putBoolean("panel_dim", on).commit());
             col.addView(dimBox);
+            CheckBox guideBox = new CheckBox(this);   // FF9Recomp #123, as FF7Recomp 2.0.69
+            guideBox.setText("Guide button\nThe book on the second screen, which opens the Pixel Guide app (or offers to install it). "
+                    + "Off: no book, in the DS view and on the panels");
+            guideBox.setTextColor(TEXT);
+            guideBox.setTextSize(16);
+            guideBox.setChecked(prefs.getBoolean("guide_button", true));
+            guideBox.setOnCheckedChangeListener((b, on) -> prefs.edit().putBoolean("guide_button", on).commit());
+            col.addView(guideBox);
             // Missable warnings (Missables.java, as FF9Recomp 1.0): read by the panels when the game starts
             CheckBox missBox = new CheckBox(this);
             missBox.setText("Missable warnings\nOn the panels' Auto tab: what can only be done in the stretch of the story "

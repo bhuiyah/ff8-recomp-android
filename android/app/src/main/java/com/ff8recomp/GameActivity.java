@@ -863,7 +863,7 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback {
     }
 
     private void leaveGame() {
-        Log.i(TAG, "leaving the game (Select+Start)");
+        Log.i(TAG, "leaving the game");
         nativeQuit();
         // the game ends the process once it has closed; one that does not within 5 s is ended here
         ui.postDelayed(() -> android.os.Process.killProcess(android.os.Process.myPid()), 5000);
@@ -1021,6 +1021,7 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback {
         panelKeyBit = key == 1 ? 0x0010 : key == 2 ? 0x0040 : key == 3 ? 0x0080 : 0;
         boolean overlay = panelsButton || panelKeyBit != 0;
         if (portrait || split || overlay) panel = new CompanionView(this);
+        if (panel != null) panel.setOnLeave(askQuit);   // FF9Recomp #123: Leave the game from the second screen
         if (split || (overlay && !portrait)) panel.setDeck(getIntent().getBooleanExtra("bottom_buttons", true));
         if (panel != null) panel.setBattleMenu(getIntent().getBooleanExtra("battle_menu", true));
         if (panel != null) panel.setBattleMenuHideTop(getIntent().getBooleanExtra("battle_menu_hide", true));
@@ -1165,6 +1166,7 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback {
         });
         layers.addView(windows);
         CompanionView panels = new CompanionView(ctx);
+        panels.setOnLeave(askQuit);
         panels.setDeck(getIntent().getBooleanExtra("bottom_buttons", true));
         panels.setBattleMenu(getIntent().getBooleanExtra("battle_menu", true));
         panels.setBattleMenuHideTop(getIntent().getBooleanExtra("battle_menu_hide", true));

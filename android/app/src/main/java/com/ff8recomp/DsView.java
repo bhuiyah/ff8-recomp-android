@@ -36,7 +36,7 @@ final class DsView {
     private static final int WHITE = 0xFFFFFFFF, SOFT = 0xFFC8C8C8, GREY = 0xFF8C8C8C, YELLOW = 0xFFF6F03C, GOLD = 0xFFFFD65A;
 
     private static final int HOME = 0, JUNCTION = 1, MAGIC = 2, GF = 3, ITEMS = 4, CARDS = 5, MISSABLE = 6, RECORDS = 7, WORLD = 8, MORE = 9;
-    private static final int K_PAGE = 200, K_MEMBER = 201, K_GUIDE = 203, K_CMD = 204, K_MENU = 205, K_ENEMY = 207, K_SUMMON = 208, K_NOTICE = 209;
+    private static final int K_PAGE = 200, K_MEMBER = 201, K_GUIDE = 203, K_CMD = 204, K_MENU = 205, K_ENEMY = 207, K_SUMMON = 208, K_NOTICE = 209, K_LEAVE = 210;
 
     private final CompanionView v;
     private volatile DsArt art;
@@ -359,7 +359,8 @@ final class DsView {
         if (v.fmGeo != null) floor(new RectF(30, from, w - 10, 944));
         heading(place(), w);
         notice(w);
-        foot(w, "More", K_PAGE, MORE, "Guide", K_GUIDE, 0);
+        if (v.guideButton()) foot(w, "More", K_PAGE, MORE, "Guide", K_GUIDE, 0);
+        else foot(w, "More", K_PAGE, MORE);   // Settings: no Guide button
         if (hand) hand(-1);
     }
 
@@ -903,7 +904,7 @@ final class DsView {
                 { "Can be missed", K_PAGE, MISSABLE }, { "Records", K_PAGE, RECORDS } };
         Object[][] b = { { battle ? "Cancel" : "Open Menu", K_MENU, 0 }, { "Save state", K_CMD, CompanionView.CMD_SAVE }, { "Load state", K_CMD, CompanionView.CMD_LOAD },
                 { fast ? "Speed " + CompanionView.speedText(s) + "x" : "Speed", K_CMD, CompanionView.CMD_SPEED },
-                { none ? "Battles off" : "Battles on", K_CMD, CompanionView.CMD_BATTLES }, { v.battleFpsText(), K_CMD, CompanionView.CMD_FPS }, { "Guide", K_GUIDE, 0 } };
+                { none ? "Battles off" : "Battles on", K_CMD, CompanionView.CMD_BATTLES }, { v.battleFpsText(), K_CMD, CompanionView.CMD_FPS }, { v.guideButton() ? "Guide" : "", K_GUIDE, 0 } };
         window(60, 24, 540, 920, DsArt.T_NONE, 1);
         window(608, 24, 572, 920, DsArt.T_NONE, 1);
         for (int i = 0; i < 7; i++) {
@@ -914,7 +915,8 @@ final class DsView {
             hit(64, y, 532, 128, (Integer) a[i][1], (Integer) a[i][2]);
             if (!((String) b[i][0]).isEmpty()) hit(612, y, 564, 128, (Integer) b[i][1], (Integer) b[i][2]);
         }
-        button(60, 952, 1120, 116, "Close", K_PAGE, HOME, WHITE);
+        button(60, 952, 540, 116, "Leave the game", K_LEAVE, 0, WHITE);   // asks first (FF9Recomp #123)
+        button(608, 952, 572, 116, "Close", K_PAGE, HOME, WHITE);
     }
 
     // ---- battle -------------------------------------------------------------------------------
@@ -957,7 +959,8 @@ final class DsView {
             }
         }
         foe(view, bm, labels);
-        foot(1224, "Back", CompanionView.BM_BACK, 0, "More", K_PAGE, MORE, "Guide", K_GUIDE, 0);
+        if (v.guideButton()) foot(1224, "Back", CompanionView.BM_BACK, 0, "More", K_PAGE, MORE, "Guide", K_GUIDE, 0);
+        else foot(1224, "Back", CompanionView.BM_BACK, 0, "More", K_PAGE, MORE);
     }
 
     /** Left: the card of whoever's turn it is, and the GFs to call with one touch. */
@@ -1230,6 +1233,7 @@ final class DsView {
             else { member = h.a; if (page != MAGIC) page = JUNCTION; }
             break;
         case K_GUIDE: v.guideTap(); break;
+        case K_LEAVE: page = HOME; v.leaveTap(); break;
         case K_CMD: v.command(h.a); break;
         case K_MENU: page = HOME; v.menuTap(); break;
         case K_NOTICE: noticeOpen = !noticeOpen; noticeUntil = 0; break;

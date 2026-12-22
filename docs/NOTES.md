@@ -772,6 +772,19 @@ repository.
   the top screen while the menu was open: first build (state 7 only) 5-7 a frame for the 3 opening frames; final
   rule 0 over three turns (Edea, Zell). Top screen clean at the turn, commands on the bottom.
 
+## 2026-12-21: 0.4.35 -- the Guide button can be left off; Leave the game from the second screen (FF9Recomp #123, FF7Recomp 2.0.69 parity)
+
+- Settings > Screen > Guide button (`guide_button`, on by default; FF7/FF9 use the same key). Off: the DS view's
+  footers lose Guide (More takes its place; in battle Back and More), More's Guide row is left empty; the
+  panels' header book is an empty box at the edge (Time and Gil move up to it), and the compact battle strip has no book.
+- Leave the game: the DS view's More page splits its bottom bar into Leave the game and Close; the panels
+  get a last bottom-row button, Leave (0.7 wide so "Battles 15 FPS" still fits). FF8's panels have no Extras
+  tab (drawExtras is FF7's, never reached), so the bottom row is its place. Both run GameActivity.askQuit.
+- Quit on the launcher's Play page: already there since 0.4.27.
+- Thor (Remastered, save01 and save30): DS view home, More and battle with the guide off; Leave asks,
+  Keep playing goes back to the game, Leave closes it and the launcher returns; panels' header and bottom row.
+  Not seen: the panels' compact battle strip with the guide off.
+
 ## 2026-12-21: 0.4.34 -- FF7Recomp 2.0.64-2.0.67 parity: a press the battle menu forgot; the story on the area map; places on the world map
 - battle_menu_ff8.cpp had FF7's bug: ff8_bm_tap replaced the goal in mid-press, and several ends of a goal returned without
   letting go, so the D-pad / OK stayed held for the session. let_go() on a new goal and whenever the goal is over; the pad
