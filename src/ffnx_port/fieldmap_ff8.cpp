@@ -559,6 +559,104 @@ void worker() {
 
 }  // namespace
 
+// ---- the world map's towns and other places (FF7Recomp 2.0.66 parity) ----------------------------
+// Where the world map is entered from a field: world\dat\wmsetXX.obj section 9, 64 entries of 12 bytes
+// after a u32 ({s32 z, s16 height, s16 facing, s32 x}: z south first, then x east, in the world's
+// -131072..131072 x -98304..98304; checked against the map: Balamb and its Garden on their island,
+// Esthar on its continent), by the index field scripts give WORLDMAPJUMP (0x10D: index, ?, ?). The fields that
+// leave by each index (an offline scan of the field scripts) give the name: that field's own place,
+// up to its "- " ("Deling City- Gateway": Deling City), in the player's language.
+namespace {
+struct WorldPlace { int index; const char *field; int kind; };   // kind 0 town, 1 place, 2 off the road
+const WorldPlace k_world_places[] = {
+    { 0, "bggate_1", 0 }, { 1, "bcgate_1", 0 }, { 3, "dogate_2", 0 }, { 5, "titown3", 0 }, { 6, "ggview2", 0 },
+    { 8, "glrent1", 0 }, { 26, "ecenter2", 0 }, { 17, "sefront1", 0 }, { 28, "edview1b", 0 },
+    { 2, "bdview1", 1 }, { 4, "ggsta1", 1 }, { 9, "gnview1", 1 }, { 10, "gdsta1", 1 }, { 11, "gmout1", 1 },
+    { 16, "crview1", 1 }, { 19, "tgcourt2", 1 }, { 21, "sdisle1", 1 }, { 24, "etsta1", 1 }, { 27, "ecpview2", 1 },
+    { 29, "esview1", 1 }, { 30, "efview1", 1 }, { 31, "eeview1", 1 }, { 32, "eaplane1", 1 }, { 61, "gdtrain1", 1 },
+    { 33, "cwwood1", 2 }, { 34, "cwwood2", 2 }, { 35, "cwwood3", 2 }, { 36, "cwwood4", 2 }, { 37, "cwwood5", 2 },
+    { 38, "cwwood7", 2 }, { 39, "cwwood6", 2 },
+};
+std::string g_world_places;          // JSON once built
+std::atomic<int> g_world_state{0};   // 0 not asked, 1 building, 2 done
+
+bool world_file(const char *suffix_start, std::vector<uint8_t> &out) {
+    std::vector<uint8_t> fl, fi;
+    std::FILE *f = nullptr;
+    uint64_t base = 0;
+    if (ff8_remastered_edition) {
+        std::vector<uint8_t> none;
+        if (!Archive::zzz_file("data\\world.fl", fl) || !Archive::zzz_file("data\\world.fi", fi) || !Archive::zzz_file("data\\world.fs", none, &base)) return false;
+        f = (std::fopen)(g_FF8ZzzArchiveMain.fileName(), "rb");
+    } else {
+        if (!Archive::lang_file("world.fl", fl) || !Archive::lang_file("world.fi", fi)) return false;
+        char path[1024]; snprintf(path, sizeof path, "%s/Data/lang-en/world.fs", basedir);
+        f = (std::fopen)(path, "rb");
+    }
+    if (!f) return false;
+    const Index ix = parse_index(fl, fi);
+    const Entry *e = nullptr;
+    for (const auto &kv : ix) {                     // wmsetus.obj, wmsetfr.obj ... (not wmset.obj)
+        const std::string &k = kv.first;
+        const size_t at = k.rfind(suffix_start);
+        if (at != std::string::npos && k.size() == at + strlen(suffix_start) + 6 && k.compare(k.size() - 4, 4, ".obj") == 0) { e = &kv.second; break; }
+    }
+    if (e) out = unpack(*e, [&](uint64_t o, size_t n) {
+        std::vector<uint8_t> v(n);
+        if (fseeko(f, (off_t)(base + o), SEEK_SET) != 0) return std::vector<uint8_t>{};
+        v.resize(std::fread(v.data(), 1, n, f));
+        return v;
+    });
+    std::fclose(f);
+    return !out.empty();
+}
+
+void build_world_places() {
+    std::vector<uint8_t> w;
+    std::string j = "[";
+    int marks = 0;
+    if (world_file("\\wmset", w) && w.size() > 48 * 4 && g_ar.open()) {
+        uint32_t s9, s10; memcpy(&s9, &w[8 * 4], 4); memcpy(&s10, &w[9 * 4], 4);
+        std::vector<std::pair<std::string, std::pair<int, int>>> seen;
+        for (const auto &p : k_world_places) {
+            if (s10 > w.size() || s9 + 4 + 12 * (p.index + 1) > s10) continue;
+            int32_t x, z; memcpy(&z, &w[s9 + 4 + 12 * p.index], 4); memcpy(&x, &w[s9 + 4 + 12 * p.index + 8], 4);
+            if (x == 0 && z == 0) continue;
+            int fid = -1;
+            for (size_t i = 0; i < g_ar.maplist.size(); i++) if (g_ar.maplist[i] == p.field) { fid = (int)i; break; }
+            std::string name = fid >= 0 ? place_of(fid) : std::string();
+            const size_t cut = name.find("- ");
+            if (cut != std::string::npos) name = name.substr(0, cut);
+            while (!name.empty() && name.back() == ' ') name.pop_back();
+            const int W = 32 * 8192, H = 24 * 8192;
+            const int mx = ((x + W / 2) % W + W) % W, mz = ((z + H / 2) % H + H) % H;
+            bool dup = false;   // the same place again close by (Deling City's other gates): one mark
+            for (const auto &s : seen) if (s.first == name && std::abs(s.second.first - mx) < 12000 && std::abs(s.second.second - mz) < 12000) dup = true;
+            if (dup) continue;
+            seen.push_back({ name, { mx, mz } });
+            char b[256];
+            snprintf(b, sizeof b, "%s[%d,%d,%d,\"%s\",\"%s\"]", marks ? "," : "", mx, mz, p.kind, json_esc(name).c_str(), p.field);
+            j += b; marks++;
+        }
+    }
+    j += "]";
+    std::fprintf(stderr, "[worldmap] %d places marked\n", marks);
+    std::lock_guard<std::mutex> lk(g_mx);
+    g_world_places = j;
+}
+}  // namespace
+
+// The world map's places (JNI, UI thread): [[x, z, kind, name, field], ...] in WorldMap8's units (x east, z
+// south, 0..262144 x 0..196608), "" while they are being read.
+std::string ff8_world_places() {
+    int expect = 0;
+    if (g_world_state.compare_exchange_strong(expect, 1))
+        std::thread([] { build_world_places(); g_world_state = 2; }).detach();
+    if (g_world_state != 2) return "";
+    std::lock_guard<std::mutex> lk(g_mx);
+    return g_world_places;
+}
+
 // The view's geometry fetch (JNI, UI thread): the current field's shapes.
 std::string ff8_fieldmap_geometry() {
     std::lock_guard<std::mutex> lk(g_mx);
@@ -637,7 +735,7 @@ std::string ff8_fieldmap_live(bool on_field) {
         const int x = X(f.x, f.y), z = Z(f.x, f.y);
         auto by = [&](int px, int pz) { const double dx = px - x, dz = pz - z; return dx * dx + dz * dz < 60.0 * 60.0; };
         bool on = false;
-        if (f.kind != FIND_GIVES) {
+        if (f.kind != FIND_GIVES && f.kind != FIND_STORY) {   // a story scene stays, wherever it is
             for (const auto &s : g_map.saves) on = on || by(s.first, s.second);
             for (const auto &d : g_map.draw) on = on || by(d.x, d.z);
         }

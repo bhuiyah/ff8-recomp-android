@@ -772,6 +772,31 @@ repository.
   the top screen while the menu was open: first build (state 7 only) 5-7 a frame for the 3 opening frames; final
   rule 0 over three turns (Edea, Zell). Top screen clean at the turn, commands on the bottom.
 
+## 2026-12-21: 0.4.34 -- FF7Recomp 2.0.64-2.0.67 parity: a press the battle menu forgot; the story on the area map; places on the world map
+- battle_menu_ff8.cpp had FF7's bug: ff8_bm_tap replaced the goal in mid-press, and several ends of a goal returned without
+  letting go, so the D-pad / OK stayed held for the session. let_go() on a new goal and whenever the goal is over; the pad
+  (ff8_android_main.cpp) drops any press of the app's held over 1.5 s (the test PAD broadcast too: hold for at most 1.5 s).
+- Checked, nothing to do: the battle camera after a battle state in a fresh session (FF8's camera is the game's own memory;
+  FFNx's effect camera is already in "ffnx-hook-vars"); the DS view's hand (whole, both editions) and command words (one
+  column, as FF8's own menu); Limits not learned (FF8 has one Limit command; its lists are the game's own windows).
+- The story on the area map (live kind 13, "Story"): a line walked over whose script (and what it asks others to run)
+  writes the story variable, field var 256 (u16), with a value other than now (fieldfinds_ff8.cpp STORY; the walk uses
+  the save's real variables, so it shows only while the scene would play). 299 fields write var 256, 66 from a line.
+  Yellow diamond with "!" on both maps.
+- Places on the world map (WorldPlaces8, both views, flat and the globe via DsGlobe.where, FF7's name placement):
+  wmsetXX.obj section 9 = 64 x {s32 z, s16 height, s16 facing, s32 x} after a u32, indexed as WORLDMAPJUMP (0x10D)'s first
+  value; the fields that leave by an index (offline scan) name it, via their own SETPLACE in the game's language, cut at
+  "- ". Axes checked by plotting on the world picture (x and z the other way round put Balamb in the sea). Left out:
+  index 13 (fhparar1, but in Galbadia's south-west), Ragnarok / vehicles / Garden-in-motion entries, 64+ (outside the table).
+
+- World map, FF7Recomp 2.0.67: names only where this save has been (WorldPlaces8.been: the story past the first value only
+  that place's fields set, from the same offline scan; or the place entered while the app looked on, prefs "been8.<key>" =
+  the play time then, a save with less time hasn't been there); a yellow ring on where the story goes next (WorldPlaces8.next:
+  the next stretch of story values set in a place's fields), an arrow at the close-up's edge when off it. Places with no
+  value of their own (Esthar City, Edea's House, the chocobo forests, ...) are named once entered with the app on.
+- Thor (0.4.34): bghall_1 (save01) and bgmd3_1 (save10): 0 story scenes, right (their story lines are off: bghall_1's only
+  at story 140). Not seen on the device: a story marker. Save30 (Great Plains of Esthar): 31 places; globe, whole world and
+  the panels' close-up named as visited, the ring / edge arrow on Esthar City. The battle menu's let_go not exercised.
 ## 2026-12-20: 0.4.31 -- levels on the area map (FF7Recomp 2.0.62 parity)
 - fieldmap_ff8.cpp: a level = a piece of the walkmesh (.id: flood-fill through the neighbours, 0xFFFF none), with
   its z range; up is +z (LADDERUP2 ends higher, LADDERDOWN2 lower). Geometry gains "lv" (each shape's level) and

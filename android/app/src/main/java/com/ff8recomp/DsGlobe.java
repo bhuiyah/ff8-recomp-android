@@ -13,7 +13,7 @@ final class DsGlobe {
     private volatile boolean busy;
     private int[] px;                                // the flat map's pixels
     private int mw, mh;
-    private static final double SPAN = Math.toRadians(165);   // how much of pole to pole the map covers
+    static final double SPAN = Math.toRadians(165);   // how much of pole to pole the map covers
     private static final float[] ASIN = new float[4097];
     static { for (int i = 0; i <= 4096; i++) ASIN[i] = (float) Math.asin(i / 2048.0 - 1); }
 
@@ -75,6 +75,17 @@ final class DsGlobe {
                 out[j * n + i] = (int) (255 * a) << 24 | rr << 16 | gg << 8 | bb;
             }
         }
+    }
+
+    /** Where map point (u, v), 0 to 1, shows on picture p: {x, y} in radii from its middle (y down), or null on the far side. */
+    static float[] where(Picture p, float u, float v) {
+        double la = (0.5 - p.z) * SPAN, la0 = la * 0.62, ca = Math.cos(la0), sa = Math.sin(la0);
+        double lat = (0.5 - v) * SPAN, lon = (u - p.x) * 2 * Math.PI;
+        lon -= 2 * Math.PI * Math.floor((lon + Math.PI) / (2 * Math.PI));
+        double yw = Math.sin(lat), qx = Math.cos(lat) * Math.sin(lon), zw = Math.cos(lat) * Math.cos(lon);
+        double y = -yw * ca + zw * sa, d = yw * sa + zw * ca;   // the picture's own turn, undone
+        if (d <= 0.05) return null;
+        return new float[] { (float) qx, (float) y };
     }
 
     private static float atan2(float y, float x) {           // within 0.0004 rad: a fifth of a pixel of the 2048 round

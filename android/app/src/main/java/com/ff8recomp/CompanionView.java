@@ -71,7 +71,7 @@ public class CompanionView extends View {
     private final Paint mapPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
     private volatile android.graphics.Bitmap[] portraits;   // Portraits: from the game files
     private final RectF r = new RectF();
-    private final SharedPreferences prefs;
+    final SharedPreferences prefs;   // DsView reads it too (WorldPlaces8's places visited)
 
     private static final class Button {
         final String label, icon; final int cmd, pad; final RectF box = new RectF();
@@ -1062,6 +1062,7 @@ public class CompanionView extends View {
         if (rev != fmRev) {
             fmRev = rev;
             try { loadFieldMap(new JSONObject(nativeMap())); } catch (Throwable e) { fmGeo = null; }
+            if (fmGeo != null) WorldPlaces8.entered(fmGeo.optString("id"), state.optInt("time"), prefs);   // been here (world map names)
         }
         JSONArray p = m.optJSONArray("p");
         int lv = m.optInt("lv", -1);                    // kept while the menu hides the player
@@ -1147,6 +1148,21 @@ public class CompanionView extends View {
         fmRoomAt = System.nanoTime();
         fmTrailN = 0;
         fmHavePlayer = false;
+    }
+
+    /** Where the story goes on: a yellow diamond with "!" (FF7Recomp 2.0.65's marker, kind 13). */
+    private void drawStoryMark(Canvas c, float X, float Y, float u) {
+        android.graphics.Path d = new android.graphics.Path();
+        d.moveTo(X, Y - 14 * u); d.lineTo(X + 12 * u, Y); d.lineTo(X, Y + 14 * u); d.lineTo(X - 12 * u, Y); d.close();
+        fill.setShader(null);
+        fill.setColor(0xFFFFE85A);
+        c.drawPath(d, fill);
+        stroke.setStrokeWidth(2.5f * u);
+        stroke.setColor(0xFF281C00);
+        c.drawPath(d, stroke);
+        fill.setColor(0xFF281C00);
+        c.drawRect(X - 1.8f * u, Y - 8 * u, X + 1.8f * u, Y + 2 * u, fill);
+        c.drawCircle(X, Y + 6 * u, 2.2f * u, fill);
     }
 
     /** A small yellow arrowhead: up a level (or down). */
@@ -1259,7 +1275,7 @@ public class CompanionView extends View {
         // draw points (pink diamonds) and save points (blue rings)
         JSONObject m = state.optJSONObject("map");
         JSONArray pts = m != null ? m.optJSONArray("pts") : null;
-        boolean anyDraw = false, anySave = false, anyFind = false, anyCards = false, anyTalk = false;
+        boolean anyDraw = false, anySave = false, anyFind = false, anyCards = false, anyTalk = false, anyStory = false;
         // the small dots first, under everything else
         for (int i = 0; pts != null && i < pts.length(); i++) {
             JSONArray q = pts.optJSONArray(i);
@@ -1282,7 +1298,13 @@ public class CompanionView extends View {
             if (elsewhere && kind == 12) continue;
             if (elsewhere) c.saveLayerAlpha(X - 60 * u, Y - 60 * u, X + 60 * u, Y + 60 * u, 90);
             float ph = (T * 0.8f + i * 0.31f) % 1f;
-            if (kind == 10) {          // something to find: a gold dot with a glow
+            if (kind == 13) {          // the story goes on here (a scene walked into): a yellow sign with "!"
+                anyStory = true;
+                float gl = 0.5f + 0.5f * (float) Math.sin(T * 3.4 + i);
+                fill.setColor(Color.argb((int) (60 + 80 * gl), 0xFF, 0xE8, 0x5A));
+                c.drawCircle(X, Y, (16 + 8 * gl) * u, fill);
+                drawStoryMark(c, X, Y, u);
+            } else if (kind == 10) {          // something to find: a gold dot with a glow
                 anyFind = true;
                 float gl = 0.5f + 0.5f * (float) Math.sin(T * 3 + i);
                 fill.setColor(Color.argb((int) (50 + 70 * gl), 0xFF, 0xD2, 0x4A));
@@ -1398,6 +1420,7 @@ public class CompanionView extends View {
         if (anyFind) legend.add("Find");
         if (anyCards) legend.add("Card player");
         if (anyTalk) legend.add("Talk or look");
+        if (anyStory) legend.add("Story");
         float lx = v.left + 10 * u, ly = v.bottom - 12 * u, size = 22 * u;
         float lw = 12 * u;
         for (String s : legend) lw += 30 * u + measure(s, size) + 18 * u;
@@ -1412,7 +1435,8 @@ public class CompanionView extends View {
         float x = lx + 12 * u, cy = ly - 14 * u;
         for (String s : legend) {
             int col = s.equals("You") ? 0xFFE02828 : s.equals("Exit") ? 0xFF80ECFF : s.equals("Draw point") ? 0xFFF0A0FF
-                    : s.equals("Find") ? 0xFFFFD24A : s.equals("Card player") ? 0xFF58D68A : s.equals("Talk or look") ? 0xFFFFF3E0 : 0xFF9CD0FF;
+                    : s.equals("Find") ? 0xFFFFD24A : s.equals("Card player") ? 0xFF58D68A : s.equals("Talk or look") ? 0xFFFFF3E0
+                    : s.equals("Story") ? 0xFFFFE85A : 0xFF9CD0FF;
             fill.setColor(col);
             c.drawCircle(x + 9 * u * lk, cy, (s.equals("Talk or look") ? 5.5f : 8) * u * lk, fill);
             label(c, s, x + 26 * u * lk, ly - 6 * u, size, LIGHT, Paint.Align.LEFT);
@@ -1430,6 +1454,72 @@ public class CompanionView extends View {
     private float wmCx = -1, wmCz, wmSpan, wmPx = -1, wmPz, wmDeg;
     private long wmLastDraw;
     private final android.graphics.Matrix wmMatrix = new android.graphics.Matrix();
+
+    private static native String nativeWorldPlaces();
+    /** WorldPlaces8's list (JSON, "" while the game reads it). */
+    static String worldPlacesJson() { return nativeWorldPlaces(); }
+
+    /** The towns and places (WorldPlaces8): marks by kind, names wherever one fits, never over the party. */
+    private void drawWorldPlaces(Canvas c, RectF v, float ox, float oz, float sc, float u, boolean close, float px, float py) {
+        WorldPlaces8.Place[] all = WorldPlaces8.all();
+        int n = all.length;
+        if (n == 0) return;
+        int story = state.optInt("sc"), time = state.optInt("time");
+        WorldPlaces8.Place[] ps = WorldPlaces8.seen(all, story, time, prefs);   // no name where this save hasn't been
+        int next = WorldPlaces8.next(all, story);
+        float size = (close ? 26 : 20) * u, r = (close ? 9 : 6.5f) * u;
+        float[] sx = new float[n], sy = new float[n], w = new float[n];
+        for (int i = 0; i < n; i++) { sx[i] = ox + ps[i].x * sc; sy[i] = oz + ps[i].z * sc; w[i] = measure(ps[i].name, size); }
+        List<float[]> busy = new ArrayList<>();
+        busy.add(new float[] { v.right - 330 * u, v.top, v.right, v.top + 48 * u });     // the place's name
+        busy.add(new float[] { v.left, v.bottom - 48 * u, v.left + 420 * u, v.bottom });  // what a tap does
+        if (!Float.isNaN(px)) busy.add(new float[] { px - 26 * u, py - 26 * u, px + 26 * u, py + 26 * u });
+        float[] box = { v.left + 4 * u, v.top + 4 * u, v.right - 4 * u, v.bottom - 4 * u };
+        float[][] at = WorldPlaces8.names(ps, sx, sy, w, size, r, box, busy);
+        fill.setShader(null);
+        for (int i = 0; i < n; i++) {
+            if (!v.contains(sx[i], sy[i])) continue;
+            float q = ps[i].kind == WorldPlaces8.TOWN ? r : r * 0.75f;
+            fill.setColor(0xFF101828);
+            c.drawCircle(sx[i], sy[i], q + 2.5f * u, fill);
+            fill.setColor(WorldPlaces8.colour(ps[i].kind));
+            c.drawCircle(sx[i], sy[i], q, fill);
+        }
+        if (next >= 0) {                                 // where the story goes next: a yellow ring, or an arrow at the edge
+            float nx = sx[next], ny = sy[next];
+            float in = 18 * u;
+            if (nx > v.left + in && nx < v.right - in && ny > v.top + in && ny < v.bottom - in) {
+                float ph = (System.nanoTime() % 1_400_000_000L) / 1.4e9f;
+                stroke.setStyle(Paint.Style.STROKE);
+                stroke.setStrokeWidth(4 * u);
+                stroke.setColor(Color.argb((int) (255 * (1 - ph)), 0xFF, 0xE8, 0x5A));
+                c.drawCircle(nx, ny, r + (8 + 18 * ph) * u, stroke);
+                stroke.setColor(0xFFFFE85A);
+                c.drawCircle(nx, ny, r + 6 * u, stroke);
+            } else {
+                float cx = v.centerX(), cy = v.centerY(), dx = nx - cx, dy = ny - cy;
+                float t = Math.min((v.width() / 2 - in) / Math.max(1e-3f, Math.abs(dx)), (v.height() / 2 - in) / Math.max(1e-3f, Math.abs(dy)));
+                float ax = cx + dx * t, ay = cy + dy * t, a = (float) Math.atan2(dy, dx);
+                android.graphics.Path tri = new android.graphics.Path();
+                tri.moveTo(ax + (float) Math.cos(a) * 16 * u, ay + (float) Math.sin(a) * 16 * u);
+                tri.lineTo(ax + (float) Math.cos(a + 2.5) * 14 * u, ay + (float) Math.sin(a + 2.5) * 14 * u);
+                tri.lineTo(ax + (float) Math.cos(a - 2.5) * 14 * u, ay + (float) Math.sin(a - 2.5) * 14 * u);
+                tri.close();
+                fill.setColor(0xFFFFE85A);
+                c.drawPath(tri, fill);
+                stroke.setStyle(Paint.Style.STROKE);
+                stroke.setStrokeWidth(2 * u);
+                stroke.setColor(0xFF281C00);
+                c.drawPath(tri, stroke);
+            }
+        }
+        for (int i = 0; i < n; i++) {
+            if (at[i] == null) continue;
+            float x = at[i][0], y = at[i][1] + size * 0.82f, d = 2 * u;
+            for (int k = 0; k < 4; k++) label(c, ps[i].name, x + (k < 2 ? d : -d), y + (k % 2 == 0 ? d : -d), size, 0xFF101828, Paint.Align.LEFT);
+            label(c, ps[i].name, x, y, size, ps[i].kind == WorldPlaces8.TOWN ? Color.WHITE : 0xFFD8DCE8, Paint.Align.LEFT);
+        }
+    }
 
     private void drawWorld8(Canvas c, RectF in, float u) {
         android.graphics.Bitmap map = worldMap8;
@@ -1480,6 +1570,7 @@ public class CompanionView extends View {
         wmMatrix.setScale(bs * sc, bs * sc);
         wmMatrix.postTranslate(ox, oz);
         c.drawBitmap(map, wmMatrix, mapPaint);
+        drawWorldPlaces(c, v, ox, oz, sc, u, !(wmWhole || !have), have ? ox + wmPx * sc : Float.NaN, have ? oz + wmPz * sc : 0);
         if (have) {
             float X = ox + wmPx * sc, Y = oz + wmPz * sc;
             double a = Math.toRadians(wmDeg);

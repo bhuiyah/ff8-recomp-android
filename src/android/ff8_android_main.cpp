@@ -157,6 +157,7 @@ namespace {
 std::mutex g_pad_lock;
 ff7_pad_state g_pad{};
 unsigned short g_inject;               // buttons src/ffnx_port/quickboot.cpp presses
+std::chrono::steady_clock::time_point g_inject_since;   // since when (a press held over 1.5 s is dropped: FF7Recomp 2.0.64)
 
 // With Select: the save-state buttons (Settings > Controller, #14; 0: none). 0x10000 is L2, 0x20000 R2.
 int g_state_save = 0x0100, g_state_load = 0x0200;
@@ -224,6 +225,10 @@ extern "C" int ff7_platform_pad_state(unsigned index, ff7_pad_state *out) {
     // the bottom screen's battle menu: the real D-pad follows its layout (src/ffnx_port/battle_menu_ff8.cpp)
     if (ff8_bm_filter_pad) out->buttons = ff8_bm_filter_pad(out->buttons);
     // the launcher's presses mean menu / OK / cancel: on the buttons the game now has for them (#34)
+    if (g_inject && std::chrono::steady_clock::now() - g_inject_since > std::chrono::milliseconds(1500)) {
+        std::fprintf(stderr, "[pad] the app's press %04X held over 1.5 s: let go\n", g_inject);
+        g_inject = 0;
+    }
     if (g_inject) {
         // FF7's button-mapping table (FF7_PAD_MAP is an FF7 address); FF8 takes the press as is
         const unsigned short to = running_ff8() ? g_inject : ff7_pad_remap(g_inject, (const volatile uint32_t *)(uintptr_t)FF7_PAD_MAP);
@@ -282,6 +287,7 @@ Java_com_ff8recomp_GameActivity_nativeDisplayHz(JNIEnv *, jclass, jint hz) {
 
 extern "C" void ff7_platform_pad_inject(unsigned short buttons) {
     std::lock_guard<std::mutex> lk(g_pad_lock);
+    if (buttons != g_inject) g_inject_since = std::chrono::steady_clock::now();
     g_inject = buttons;
 }
 
@@ -434,6 +440,13 @@ Java_com_ff8recomp_CompanionView_nativeState(JNIEnv *env, jclass) {
 // the Map tab's shapes for the field the party is in (src/ffnx_port/fieldmap_ff8.cpp), fetched
 // when the snapshot's map revision changes
 std::string ff8_fieldmap_geometry() __attribute__((weak));
+
+std::string ff8_world_places() __attribute__((weak));   // fieldmap_ff8.cpp: the world map's towns and places (JSON)
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_ff8recomp_CompanionView_nativeWorldPlaces(JNIEnv *env, jclass) {
+    const std::string s = ff8_world_places ? ff8_world_places() : std::string();
+    return env->NewStringUTF(s.c_str());
+}
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_ff8recomp_CompanionView_nativeMap(JNIEnv *env, jclass) {

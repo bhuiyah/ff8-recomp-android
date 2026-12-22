@@ -65,7 +65,10 @@ const Addr &addr() {
     return a;
 }
 
-enum : unsigned { GIVES = 1, CARDS = 2, TALKS = 4, KEY = 8, LEAVES = 16, TOO_LONG = 32 };
+enum : unsigned { GIVES = 1, CARDS = 2, TALKS = 4, KEY = 8, LEAVES = 16, TOO_LONG = 32, STORY = 64 };
+// FF8's story progress: field variable 256 (u16), raised as the story goes on (FF7Recomp 2.0.65 marks the
+// same on FF7's map: "where the story goes on", from its Game Moment).
+constexpr int k_story_var = 256;
 
 // The field's scripts as the game has them.
 struct Scripts {
@@ -166,6 +169,7 @@ unsigned reach(const Scripts &sc, uint32_t label, bool follow) {
                 }
                 case 0x0B: case 0x0D: case 0x0F: {                             // POPM_B/W/L
                     const Val v = pop();
+                    if (par == k_story_var && v.known && v.v != rd<uint16_t>(sc.vars + k_story_var)) out |= STORY;   // moves the story on
                     bool had = false;
                     for (auto &s : p.set) if (s.first == par) { s.second = v; had = true; }
                     if (!had) p.set.push_back({ par, v });
@@ -229,6 +233,7 @@ void ff8_field_finds(int field, std::vector<FieldFind> &out) {
     if (!sc.open(a)) return;
 
     static std::map<uint32_t, unsigned> can;   // script label -> what it can do
+    static std::map<uint32_t, bool> scn;       // script label -> it moves the story on (following its requests)
     static int can_field = -1, logged = -1;
     static std::chrono::steady_clock::time_point can_at;
     const auto now = std::chrono::steady_clock::now();
@@ -248,11 +253,17 @@ void ff8_field_finds(int field, std::vector<FieldFind> &out) {
         can_field = -1;
     }
     const bool fresh = field != can_field || now - can_at > std::chrono::milliseconds(500);
-    if (fresh) { can.clear(); can_field = field; can_at = now; }
+    if (fresh) { can.clear(); scn.clear(); can_field = field; can_at = now; }
     auto what = [&](uint32_t label, bool follow) {
         auto it = can.find(label);
         if (it != can.end()) return it->second;
         return can[label] = reach(sc, label, follow);
+    };
+    // the story: also through the scripts a line asks others to run (its scene), only that flag
+    auto story = [&](uint32_t label) {
+        auto it = scn.find(label);
+        if (it != scn.end()) return it->second;
+        return scn[label] = (reach(sc, label, true) & STORY) != 0;
     };
 
     const unsigned n = ff8_externals.field_state_other_count ? *ff8_externals.field_state_other_count : 0;
@@ -274,7 +285,8 @@ void ff8_field_finds(int field, std::vector<FieldFind> &out) {
         const uint32_t first = rd<uint16_t>(e + 0x178), end = rd<uint16_t>(e + 0x17A);
         int kind = 0;
         for (uint32_t s = first + 2; s < first + 8 && s < end; s++) {   // talk, push, across, touch...
-            const unsigned c = what(s, false);
+            const unsigned c = what(s, false) | (story(s) ? STORY : 0);
+            if (c & STORY) { kind = FIND_STORY; break; }   // walked over, the story goes on (also when it then leaves)
             if (c & LEAVES) continue;
             if (c & GIVES) { kind = FIND_GIVES; break; }
             if ((c & TALKS) && (s == first + 2 || (c & KEY))) kind = FIND_TALKS;   // the rest are scenes walked into
@@ -284,11 +296,11 @@ void ff8_field_finds(int field, std::vector<FieldFind> &out) {
     }
     if (fresh && logged != field) {
         logged = field;
-        int c[4] = {};
-        for (const auto &f : out) c[f.kind & 3]++;
+        int c[5] = {};
+        for (const auto &f : out) c[f.kind <= 4 ? f.kind : 0]++;
         const auto us = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - now).count();
-        std::fprintf(stderr, "[finds] field %d: %u others, %u lines: %d finds, %d card players, %d others that answer (%lld us)\n",
-                     field, n, nl, c[FIND_GIVES], c[FIND_CARDS], c[FIND_TALKS], (long long)us);
+        std::fprintf(stderr, "[finds] field %d: %u others, %u lines: %d finds, %d card players, %d others that answer, %d story scenes (%lld us)\n",
+                     field, n, nl, c[FIND_GIVES], c[FIND_CARDS], c[FIND_TALKS], c[FIND_STORY], (long long)us);
         for (const auto &f : out) std::fprintf(stderr, "[finds]   kind %d at (%d, %d)\n", f.kind, f.x, f.y);
     }
 }

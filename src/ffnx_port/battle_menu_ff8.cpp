@@ -174,7 +174,12 @@ struct Steer {
     bool direct = false;                // the cursor / hand was put on the goal directly (#32); presses if it didn't stay
 } g;
 
-void press(unsigned short b, bool fin) { ff7_platform_pad_inject(b); g.phase = 1; g.timer = k_hold; g.final_press = fin; }
+// Whether a press of ours may still be held: a goal that ends or is replaced in mid-press must let
+// go, or the button stays down for the rest of the session (FF7Recomp 2.0.64: the cursor ran by itself).
+bool g_holding;
+std::atomic<bool> g_new_goal{false};
+void press(unsigned short b, bool fin) { ff7_platform_pad_inject(b); g_holding = b != 0; g.phase = 1; g.timer = k_hold; g.final_press = fin; }
+void let_go() { if (g_holding) { ff7_platform_pad_inject(0); g_holding = false; } }
 
 }  // namespace
 
@@ -184,6 +189,7 @@ extern "C" void ff8_bm_tap(int kind, int a, int) {
     Steer s;
     s.goal = (Goal)kind; s.a = a;
     g = s;
+    g_new_goal = true;                        // the game thread lets go of the old goal's press first
 }
 
 namespace {
@@ -341,10 +347,12 @@ std::string ff8_bm_json() {
 // Once per frame on the game thread (companion.cpp): one step toward the tapped goal.
 extern "C" void ff8_bm_tick() {
     Steer &s = g;
-    if (s.goal == G_NONE) return;
+    if (g_new_goal.exchange(false)) let_go();
+    if (s.goal == G_NONE) { let_go(); return; }   // ended (or replaced) while a press was held
     if (s.phase == 1) {                       // holding a button
         if (--s.timer > 0) return;
         ff7_platform_pad_inject(0);
+        g_holding = false;
         if (s.final_press) { s.goal = G_NONE; return; }
         s.phase = 2; s.timer = k_gap;
         return;
@@ -373,6 +381,7 @@ extern "C" void ff8_bm_tick() {
         }
         if (s.goal == G_LIMIT && s.held < 10) {   // Right held on Attack until the game shows the Limit ...
             ff7_platform_pad_inject(PAD_RIGHT);
+            g_holding = true;
             s.held++;
             return;
         }

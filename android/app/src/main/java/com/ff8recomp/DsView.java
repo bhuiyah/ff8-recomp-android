@@ -420,6 +420,10 @@ final class DsView {
                 halo(x, y, 40, 0xFFC830, 0.45f + 0.4f * glow);
                 star(x, y);
                 break;
+            case 13:                                     // the story goes on here: a yellow sign with "!"
+                halo(x, y, 44, 0xFFE85A, 0.5f + 0.4f * glow);
+                storyMark(x, y);
+                break;
             case 11:
                 c.save();
                 c.rotate(8, x, y);
@@ -470,6 +474,20 @@ final class DsView {
         }
         c.restore();
         v.postInvalidateDelayed(33);
+    }
+
+    /** Where the story goes on (kind 13): a yellow diamond with "!", outlined dark. */
+    private void storyMark(float x, float y) {
+        Path d = new Path();
+        d.moveTo(x, y - 26); d.lineTo(x + 22, y); d.lineTo(x, y + 26); d.lineTo(x - 22, y); d.close();
+        fill.setColor(0xFFFFE85A);
+        c.drawPath(d, fill);
+        line.setColor(0xFF281C00);
+        line.setStrokeWidth(4);
+        c.drawPath(d, line);
+        fill.setColor(0xFF281C00);
+        c.drawRect(x - 3.5f, y - 15, x + 3.5f, y + 4, fill);
+        c.drawCircle(x, y + 11, 4, fill);
     }
 
     /** A small yellow arrowhead: up a level (or down). */
@@ -621,6 +639,10 @@ final class DsView {
             c.drawRect(8, 136, 1232, 952, fill);
             RectF at = new RectF(620 - mw / 2, 142, 620 + mw / 2, 142 + mh);
             c.drawBitmap(map, null, at, pic);
+            WorldPlaces8.Place[] ps = WorldPlaces8.all();
+            float[] sx = new float[ps.length], sy = new float[ps.length];
+            for (int i = 0; i < ps.length; i++) { sx[i] = at.left + ps[i].x / (float) WorldMap8.WORLD_W * mw; sy[i] = at.top + ps[i].z / (float) WorldMap8.WORLD_H * mh; }
+            places(ps, sx, sy, new float[] { 14, 142, 1226, 946 }, wx >= 0 ? at.left + wx * mw : Float.NaN, at.top + wz * mh, 24);
             if (wx >= 0) you(at.left + wx * mw, at.top + wz * mh);
         } else {
             final float up = v.missables() != null ? NOTICE_H + 8 : 0, d = 806 - up, gx = 8 + (w - d) / 2, gy = 142 + up;
@@ -634,6 +656,14 @@ final class DsView {
             if (g != null) {
                 r.set(gx, gy, gx + d, gy + d);
                 c.drawBitmap(g.b, null, r, pic);
+                WorldPlaces8.Place[] ps = WorldPlaces8.all();
+                float[] sx = new float[ps.length], sy = new float[ps.length];
+                for (int i = 0; i < ps.length; i++) {
+                    float[] q = DsGlobe.where(g, ps[i].x / (float) WorldMap8.WORLD_W, ps[i].z / (float) WorldMap8.WORLD_H);
+                    sx[i] = q == null ? Float.NaN : gx + d / 2 + q[0] * d / 2;
+                    sy[i] = q == null ? Float.NaN : gy + d / 2 + q[1] * d / 2;
+                }
+                places(ps, sx, sy, new float[] { 14, gy, w - 6, gy + d }, wx >= 0 ? gx + d / 2 : Float.NaN, gy + d / 2 - g.up * d / 2, 28);
                 if (wx >= 0) you(gx + d / 2, gy + d / 2 - g.up * d / 2);
             }
         }
@@ -642,6 +672,39 @@ final class DsView {
         if (!flat) notice(w);
         foot(w, "More", K_PAGE, MORE, flat ? "Globe" : "Whole world", K_PAGE, flat ? HOME : WORLD);
         if (hand) hand(-1);
+    }
+
+    /** The towns and places on the world (WorldPlaces8): marks by kind, names in the game's letters wherever one fits. */
+    private void places(WorldPlaces8.Place[] all, float[] sx, float[] sy, float[] box, float px, float py, float cap) {
+        int n = all.length;
+        if (n == 0) return;
+        int story = s.optInt("sc"), time = s.optInt("time");
+        WorldPlaces8.Place[] ps = WorldPlaces8.seen(all, story, time, v.prefs);   // no name where this save hasn't been
+        int next = WorldPlaces8.next(all, story);
+        float r = cap * 0.36f;
+        float[] w = new float[n];
+        for (int i = 0; i < n; i++) w[i] = art.width(ps[i].name, cap);
+        List<float[]> busy = new ArrayList<>();
+        if (!Float.isNaN(px)) busy.add(new float[] { px - 34, py - 96, px + 34, py + 16 });   // the party's marker
+        float[][] at = WorldPlaces8.names(ps, sx, sy, w, cap + 6, r, box, busy);
+        for (int i = 0; i < n; i++) {
+            if (!WorldPlaces8.in(sx[i], sy[i], box)) continue;
+            float q = ps[i].kind == WorldPlaces8.TOWN ? r : r * 0.75f;
+            fill.setColor(0xFF101828);
+            c.drawCircle(sx[i], sy[i], q + 3, fill);
+            fill.setColor(WorldPlaces8.colour(ps[i].kind));
+            c.drawCircle(sx[i], sy[i], q, fill);
+        }
+        if (next >= 0 && WorldPlaces8.in(sx[next], sy[next], box)) {   // where the story goes next: a yellow ring
+            float ph = (System.nanoTime() % 1_400_000_000L) / 1.4e9f;
+            line.setColor((int) (255 * (1 - ph)) << 24 | 0xFFE85A);
+            line.setStrokeWidth(6);
+            c.drawCircle(sx[next], sy[next], r + 12 + 26 * ph, line);
+            line.setColor(0xFFFFE85A);
+            c.drawCircle(sx[next], sy[next], r + 9, line);
+        }
+        for (int i = 0; i < n; i++)
+            if (at[i] != null) edged(ps[i].name, at[i][0], at[i][1] + 3, cap, ps[i].kind == WorldPlaces8.TOWN ? WHITE : 0xFFD8DCE8);
     }
 
     // ---- pages --------------------------------------------------------------------------------
