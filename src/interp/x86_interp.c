@@ -12,6 +12,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef __linux__
+#include <unistd.h>
+#endif
 #include "x86_interp.h"
 
 /* ---- the runtime this runs in (src/host/ff8_overrides.c, the lift) ---------------------- */
@@ -22,6 +25,9 @@ int ff7_override_install(uint32_t va, uint32_t target);
 int ff7_override_active(uint32_t va);
 #define FF7_INTERP_TARGET 0xFFFFFFFEu    /* the override target meaning "interpret" */
 #include "game_image.h"
+#ifdef INTERP_MOVED_TAIL               /* cmake/ff8core.cmake: FF8 itself, not Chocobo World */
+#include "game_tail.h"
+#endif
 #define TEXT_LO GAME_TEXT_LO           /* the game's .text: FF8's runs to 0xB69000 */
 #define TEXT_HI GAME_TEXT_HI
 #define CALLSITE_HOOKED(site) \
@@ -68,14 +74,28 @@ uint32_t ff7_interp_function_of(uint32_t va) {
 }
 
 /* ---- guest memory ---------------------------------------------------------------------- */
-static inline uint8_t  rd8(uint32_t a)  { return MEM8(a); }
-static inline uint16_t rd16(uint32_t a) { return MEM16(a); }
-static inline uint32_t rd32(uint32_t a) { return MEM32(a); }
-static inline void wr8(uint32_t a, uint8_t v)   { MEM8(a) = v; }
-static inline void wr16(uint32_t a, uint16_t v) { MEM16(a) = v; }
-static inline void wr32(uint32_t a, uint32_t v) { MEM32(a) = v; }
-static inline float  rdf(uint32_t a) { return MEMF(a); }
-static inline double rdd(uint32_t a) { return MEMD(a); }
+/* The top of FF8's memory lives higher than the program was linked for (ff8_tail.c), and so does
+ * code a mod adds there (ff8_hext.cpp writes it to the moved place). That code still has the
+ * program's own addresses in it: its relative jumps and calls are right only from where it was
+ * written for. So eip and return addresses keep the program's addresses, and every access goes to
+ * where that memory is (GitHub #41: PSX Triad HD Restoration jumped to the old, unmapped place).
+ * Nothing of the game's is ever at the old addresses. */
+#ifdef INTERP_MOVED_TAIL
+#define IN_OLD_TAIL(a) ((uint32_t)((a) - GAME_TAIL_CUT) < GAME_DATA_OLD_HI - GAME_TAIL_CUT)
+static inline uint32_t at(uint32_t a) { return IN_OLD_TAIL(a) ? a + GAME_TAIL_DELTA : a; }
+#else
+static inline uint32_t at(uint32_t a) { return a; }
+#endif
+static inline uint8_t  rd8(uint32_t a)  { return MEM8(at(a)); }
+static inline uint16_t rd16(uint32_t a) { return MEM16(at(a)); }
+static inline uint32_t rd32(uint32_t a) { return MEM32(at(a)); }
+static inline void wr8(uint32_t a, uint8_t v)   { MEM8(at(a)) = v; }
+static inline void wr16(uint32_t a, uint16_t v) { MEM16(at(a)) = v; }
+static inline void wr32(uint32_t a, uint32_t v) { MEM32(at(a)) = v; }
+static inline float  rdf(uint32_t a) { return MEMF(at(a)); }
+static inline double rdd(uint32_t a) { return MEMD(at(a)); }
+static inline void wrf(uint32_t a, float v)  { MEMF(at(a)) = v; }
+static inline void wrd(uint32_t a, double v) { MEMD(at(a)) = v; }
 
 /* ---- registers --------------------------------------------------------------------------- */
 static uint32_t *const R[8] = { &g_eax, &g_ecx, &g_edx, &g_ebx, &g_esp, &g_ebp, &g_esi, &g_edi };
@@ -235,6 +255,19 @@ static inline uint16_t f16(cpu_t *c) { uint16_t v = rd16(c->next); c->next += 2;
 static inline uint32_t f32(cpu_t *c) { uint32_t v = rd32(c->next); c->next += 4; return v; }
 static inline uint32_t fimm(cpu_t *c, int sz) { return sz == 1 ? f8(c) : sz == 2 ? f16(c) : f32(c); }
 
+/* A 32-bit constant of the instruction that may be an address (a displacement, mov/push/alu imm32).
+ * In code a mod added outside .text, one in the moved memory becomes where that memory is, so the
+ * address is also right once handed to translated code. Patches inside .text had theirs changed as
+ * they were written (ff8_hext.cpp); like there, a round 0x02xx0000 is taken for a plain number. */
+static inline uint32_t faddr(cpu_t *c) {
+    uint32_t v = f32(c);
+#ifdef INTERP_MOVED_TAIL
+    if (IN_OLD_TAIL(v) && (v & 0xFFFFu) && (uint32_t)(c->eip - TEXT_LO) >= TEXT_HI - TEXT_LO) v += GAME_TAIL_DELTA;
+#endif
+    return v;
+}
+static inline uint32_t fimma(cpu_t *c, int sz) { return sz == 4 ? faddr(c) : fimm(c, sz); }
+
 static void modrm(cpu_t *c, dec_t *d) {
     uint8_t m = f8(c);
     d->mod = m >> 6; d->reg = (m >> 3) & 7; d->rm = m & 7;
@@ -244,15 +277,15 @@ static void modrm(cpu_t *c, dec_t *d) {
     if (d->rm == 4) {
         uint8_t s = f8(c);
         int scale = s >> 6, idx = (s >> 3) & 7, base = s & 7;
-        if (base == 5 && d->mod == 0) a = f32(c); else a = *R[base];
+        if (base == 5 && d->mod == 0) a = faddr(c); else a = *R[base];
         if (idx != 4) a += *R[idx] << scale;
     } else if (d->rm == 5 && d->mod == 0) {
-        a = f32(c);
+        a = faddr(c);
     } else {
         a = *R[d->rm];
     }
     if (d->mod == 1) a += (uint32_t)(int32_t)(int8_t)f8(c);
-    else if (d->mod == 2) a += f32(c);
+    else if (d->mod == 2) a += faddr(c);
     d->ea = a + d->seg;
 }
 
@@ -382,8 +415,8 @@ static void x87(cpu_t *c, dec_t *d, uint8_t op) {
         case 0xD9:
             switch (r) {
             case 0: fpush(rdf(a)); return;
-            case 2: MEMF(a) = (float)ST(0); return;
-            case 3: MEMF(a) = (float)ST(0); fpop(); return;
+            case 2: wrf(a, (float)ST(0)); return;
+            case 3: wrf(a, (float)ST(0)); fpop(); return;
             case 4: return;                                            /* fldenv: control state kept */
             case 5: g_fpu_cw = rd16(a); return;                        /* fldcw */
             case 6: for (int i = 0; i < 28; i += 4) wr32(a + (uint32_t)i, 0);   /* fnstenv */
@@ -404,8 +437,8 @@ static void x87(cpu_t *c, dec_t *d, uint8_t op) {
         case 0xDD:
             switch (r) {
             case 0: fpush(rdd(a)); return;
-            case 2: MEMD(a) = ST(0); return;
-            case 3: MEMD(a) = ST(0); fpop(); return;
+            case 2: wrd(a, ST(0)); return;
+            case 3: wrd(a, ST(0)); fpop(); return;
             case 4: return;                                            /* frstor */
             case 6: for (int i = 0; i < 108; i += 4) wr32(a + (uint32_t)i, 0);  /* fnsave */
                     wr16(a, g_fpu_cw); wr16(a + 4, fsw_word()); return;
@@ -714,6 +747,22 @@ static void group3(cpu_t *c, dec_t *d, int sz) {
 static struct { uint32_t eip, func, eax, ecx, esp, ebp; } g_trace[TRACE_N];
 static unsigned g_trace_i;
 
+/* Copy guest code for the crash report. The crash can be the fetch itself, and a second fault in
+ * the handler kills the app before the report is written (#41): the kernel does the reading. */
+static int code_bytes(uint32_t va, uint8_t *out, size_t n) {
+#ifdef __linux__
+    int fd[2];
+    if (pipe(fd)) return 0;
+    int ok = write(fd[1], (const void *)&MEM8(at(va)), n) == (ssize_t)n && read(fd[0], out, n) == (ssize_t)n;
+    close(fd[0]);
+    close(fd[1]);
+    return ok;
+#else
+    for (size_t k = 0; k < n; k++) out[k] = MEM8(at(va + (uint32_t)k));
+    return 1;
+#endif
+}
+
 void ff7_interp_dump(void) {
     if (!g_trace_i) return;
     fprintf(stderr, "  interpreter, last %u instructions (eip func: eax ecx esp ebp):\n", g_trace_i < TRACE_N ? g_trace_i : TRACE_N);
@@ -726,8 +775,12 @@ void ff7_interp_dump(void) {
     /* the code bytes of the last two instructions, as they are in memory now */
     for (unsigned b = 2; b >= 1; b--) {
         uint32_t va = g_trace[(g_trace_i - b) % TRACE_N].eip;
+        uint8_t code[12];
         fprintf(stderr, "  bytes at %08X:", va);
-        for (unsigned k = 0; k < 12; k++) fprintf(stderr, " %02X", MEM8(va + k));
+        if (code_bytes(va, code, sizeof code))
+            for (unsigned k = 0; k < sizeof code; k++) fprintf(stderr, " %02X", code[k]);
+        else
+            fprintf(stderr, " not readable (a jump out of the game's memory)");
         fprintf(stderr, "\n");
     }
 }
@@ -772,7 +825,7 @@ static int step(cpu_t *c) {
         int aop = (int)(op >> 3) & 7, form = (int)op & 7;
         int s = (form & 1) ? sz : 1;
         if (form >= 4) {                                     /* AL/eAX, imm */
-            uint32_t r = alu(c, aop, reg_get(0, s), fimm(c, s), s);
+            uint32_t r = alu(c, aop, reg_get(0, s), fimma(c, s), s);
             if (aop != 7) reg_set(0, s, r);
         } else {
             modrm(c, &d);
@@ -819,7 +872,7 @@ static int step(cpu_t *c) {
     case 0x61:                                               /* popad (skips esp) */
         for (int r = 7; r >= 0; r--) { uint32_t v = popv(sz); if (r != 4) reg_set(r, sz, v); }
         break;
-    case 0x68: pushv(fimm(c, sz), sz); break;
+    case 0x68: pushv(fimma(c, sz), sz); break;
     case 0x6A: pushv(sx(f8(c), 1), sz); break;
     case 0x69: case 0x6B: case 0x1AF: {                      /* imul G, E(, imm) */
         modrm(c, &d);
@@ -849,7 +902,7 @@ static int step(cpu_t *c) {
     case 0x80: case 0x81: case 0x82: case 0x83: {
         int s = (op == 0x81 || op == 0x83) ? sz : 1;
         modrm(c, &d);
-        uint32_t b = op == 0x81 ? fimm(c, s) : (op == 0x83 ? sx(f8(c), 1) : f8(c));
+        uint32_t b = op == 0x81 ? fimma(c, s) : (op == 0x83 ? sx(f8(c), 1) : f8(c));
         uint32_t r = alu(c, d.reg, rm_get(&d, s), b, s);
         if (d.reg != 7) rm_set(&d, s, r);
         break;
@@ -901,7 +954,7 @@ static int step(cpu_t *c) {
     case 0xB0: case 0xB1: case 0xB2: case 0xB3: case 0xB4: case 0xB5: case 0xB6: case 0xB7:
         reg_set((int)op & 7, 1, f8(c)); break;
     case 0xB8: case 0xB9: case 0xBA: case 0xBB: case 0xBC: case 0xBD: case 0xBE: case 0xBF:
-        reg_set((int)op & 7, sz, fimm(c, sz)); break;
+        reg_set((int)op & 7, sz, fimma(c, sz)); break;
     case 0xC0: case 0xC1: case 0xD0: case 0xD1: case 0xD2: case 0xD3: {
         int s = (op & 1) ? sz : 1;
         modrm(c, &d);
@@ -930,7 +983,7 @@ static int step(cpu_t *c) {
         flags_out(c);
         return 1;                                         /* the activation's own return */
     }
-    case 0xC6: case 0xC7: { int s = op == 0xC7 ? sz : 1; modrm(c, &d); rm_set(&d, s, fimm(c, s)); break; }
+    case 0xC6: case 0xC7: { int s = op == 0xC7 ? sz : 1; modrm(c, &d); rm_set(&d, s, fimma(c, s)); break; }
     case 0xC8: {                                             /* enter n, 0 */
         uint32_t n = f16(c); uint8_t lvl = f8(c);
         if (lvl) fail(c, "enter with nesting");

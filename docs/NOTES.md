@@ -735,6 +735,23 @@ repository.
   battle_menu_full on, the battle opened in the full view (header, tabs, enemy, party, deck, Close).
   Not tested: the Limit button beside Attack (no Limit was ready).
 
+## 2026-12-28: 0.4.36 -- a mod's own code in the moved memory (#41)
+
+- PSX Triad HD Restoration on: the 2013 game closed about 4 s after Play. Second zip (made right after the crash): native
+  backtrace common_create_window -> the game's enter_main 0x470310 -> ff7_interp_run. The mod's hext patches 0x470313; the
+  log stops in the middle of the crash report.
+- Cause: from 0x01F9DC40 up the game's memory lives higher (ff8_tail.c). ff8_hext.cpp writes a patch's bytes there, but
+  added code keeps the program's addresses: the interpreter followed its jump to the old, unmapped place. The report then
+  read the bytes at that address and faulted again, so the process died by signal 11 with no FAULT line.
+- Fix (x86_interp.c, INTERP_MOVED_TAIL, FF8's core only, not Chocobo World's): eip and return addresses keep the program's
+  addresses, every access goes to where the memory is, and an address constant in added code (outside .text) is moved as it
+  is read, so translated code gets the right pointer. The crash report has the kernel copy the code bytes.
+- Symbolizing a stripped backtrace: link the APK's kit without the game (link.args minus @GUEST@, --unresolved-symbols=
+  ignore-all) and align on on_fault's return address; the runtime's functions line up.
+- Tested: tools/tail_code_test.sh (emulator, x86_64 and arm64; the old interpreter fails it the way the report does), and
+  2999 runs of real code against the lift, none different. The mod itself was not run (no copy here).
+- Not covered: translated code calling a pointer to added code up there (a table patched to point at it).
+
 ## 2026-12-20: 0.4.33 -- the Boost counter is back (#39); Draw by touch, the command window and a GF's box (#38)
 - #39: with the bottom-screen battle menu leaving the game's windows off the top screen, a GF's Boost counter (the
   hand, its X and the number, x 496-574, y 372-420) was left off too: it lies in the HP list's place. While Select

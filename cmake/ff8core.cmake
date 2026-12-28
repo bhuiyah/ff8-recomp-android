@@ -98,6 +98,8 @@ target_include_directories(ff8_core PRIVATE "${FF7_ROOT}/src/interp")
 # The interpreter runs on the lifted code's machine state: same aliasing and x87 rounding
 # rules as the generated code (ff7_guest above).
 set_source_files_properties("${FF7_ROOT}/src/interp/x86_interp.c" PROPERTIES COMPILE_OPTIONS "-fno-strict-aliasing;-ffp-contract=off;-O2")
+# the top of the game's memory is moved (src/host/ff8_tail.c); Chocobo World's interpreter has none (#41)
+set_property(SOURCE "${FF7_ROOT}/src/interp/x86_interp.c" PROPERTY COMPILE_DEFINITIONS INTERP_MOVED_TAIL)
 target_compile_features(ff8_core PUBLIC cxx_std_17)
 set_target_properties(ff8_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_link_libraries(ff8_core PUBLIC m z)    # z: save states (ff8_savestate.c)
