@@ -735,7 +735,7 @@ repository.
   battle_menu_full on, the battle opened in the full view (header, tabs, enemy, party, deck, Close).
   Not tested: the Limit button beside Attack (no Limit was ready).
 
-## 2026-12-28: 0.4.36 -- a mod's own code in the moved memory (#41)
+## 2026-12-28: 0.4.37 -- a mod's own code in the moved memory (#41)
 
 - PSX Triad HD Restoration on: the 2013 game closed about 4 s after Play. Second zip (made right after the crash): native
   backtrace common_create_window -> the game's enter_main 0x470310 -> ff7_interp_run. The mod's hext patches 0x470313; the
@@ -751,6 +751,22 @@ repository.
 - Tested: tools/tail_code_test.sh (emulator, x86_64 and arm64; the old interpreter fails it the way the report does), and
   2999 runs of real code against the lift, none different. The mod itself was not run (no copy here).
 - Not covered: translated code calling a pointer to added code up there (a table patched to point at it).
+
+## 2026-12-29: 0.4.36 -- the Steam sign-in goes on when Steam closes the connection (FF7Recomp 2.0.76, its #170)
+
+- Steam closes a connection that has not logged on after about 60 s. JavaSteam's pollingWaitForResult then ends with a
+  CancellationException, which looked like the player cancelling: the QR window closed without a word. Seen in 0.4.35 on
+  the emulator: dropped 60.6 s after connecting, the window gone.
+- SteamLink.java: awaitApproval polls itself, reconnects (Session.reconnect, the same SteamClient) and goes on with the same
+  sign-in for up to 15 minutes; a QR code Steam has forgotten (Expired / FileNotFound) is replaced by a new one in the window.
+- FF7's reconnect could fail for good (the sixth one in a run here: all 8 tries gone in 20 ms). JavaSteam can report one lost
+  connection twice, the second time when the next poll is sent. That report ended the new attempt; connecting again
+  cancelled it, whose report ended the next one, and so on. Session.settle closes the connection and waits for a quiet second
+  before every attempt. A report injected just after an attempt began: before 0 of 4 reconnects, now 4 of 4 (second try).
+- Tested: the emulator with real Steam, the window left open (drops, reconnects, a new code); approval, a drop before the
+  approval, a connection that keeps dropping, an expired code and Cancel against a local stand-in for Steam. Not tested: a
+  real account approving the code. FF8 has no password sign-in (FF7 2.0.73).
+- Only Java changed: the kit is 0.4.35's, so devices do not build anything again.
 
 ## 2026-12-20: 0.4.33 -- the Boost counter is back (#39); Draw by touch, the command window and a GF's box (#38)
 - #39: with the bottom-screen battle menu leaving the game's windows off the top screen, a GF's Boost counter (the

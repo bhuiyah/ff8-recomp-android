@@ -31,7 +31,9 @@ import in.dragonbra.javasteam.protobufs.steamclient.SteammessagesClientserver;
 import in.dragonbra.javasteam.protobufs.steamclient.SteammessagesClientserverUserstats;
 import in.dragonbra.javasteam.protobufs.steamclient.SteammessagesClientserverUserstats.CMsgClientStoreUserStats2;
 import in.dragonbra.javasteam.steam.authentication.AuthPollResult;
+import in.dragonbra.javasteam.steam.authentication.AuthSession;
 import in.dragonbra.javasteam.steam.authentication.AuthSessionDetails;
+import in.dragonbra.javasteam.steam.authentication.AuthenticationException;
 import in.dragonbra.javasteam.steam.authentication.IChallengeUrlChanged;
 import in.dragonbra.javasteam.steam.authentication.QrAuthSession;
 import in.dragonbra.javasteam.steam.authentication.SteamAuthentication;
@@ -151,8 +153,9 @@ final class SteamLink {
         final SteamClient client = new SteamClient(CONFIG);
         final CallbackManager mgr = new CallbackManager(client);
         final SteamUser user = client.getHandler(SteamUser.class);
-        final CompletableFuture<Boolean> connected = new CompletableFuture<>();
-        final CompletableFuture<LoggedOnCallback> loggedOn = new CompletableFuture<>();
+        volatile CompletableFuture<Boolean> connected = new CompletableFuture<>();
+        volatile CompletableFuture<LoggedOnCallback> loggedOn = new CompletableFuture<>();
+        volatile long lastDown;                          // when a connection was last reported closed
         volatile boolean running = true;
         boolean playingSent;
         int app;                                         // the FF7 this account owns
@@ -161,13 +164,14 @@ final class SteamLink {
         Session() {
             mgr.subscribe(ConnectedCallback.class, cb -> connected.complete(true));
             mgr.subscribe(DisconnectedCallback.class, cb -> {
+                lastDown = System.nanoTime();
                 String why = SteamLog.lastError();
                 IOException e = new IOException(why == null ? "disconnected from Steam"
                         : "disconnected from Steam (" + why + ")");
                 connected.completeExceptionally(e);
                 loggedOn.completeExceptionally(e);
             });
-            mgr.subscribe(LoggedOnCallback.class, loggedOn::complete);
+            mgr.subscribe(LoggedOnCallback.class, cb -> loggedOn.complete(cb));
             Thread pump = new Thread(() -> { while (running) mgr.runWaitCallbacks(250L); }, "steam-callbacks");
             pump.setDaemon(true);
             pump.start();
@@ -178,6 +182,42 @@ final class SteamLink {
         void awaitConnected() throws Exception {
             connected.get(CONNECT_MS, TimeUnit.MILLISECONDS);
             SteamLog.line("connected to " + endpoint());
+        }
+
+        /** Closes the connection and waits until nothing more is heard of it for a second. JavaSteam
+         *  can report one lost connection twice, seconds apart, and does not say which connection it
+         *  means: a late report ended the next attempt, connecting again cancelled that one, whose
+         *  report ended the one after, and all TRIES were gone in 20 ms. */
+        private void settle() throws InterruptedException {
+            client.disconnect();
+            long t0 = System.nanoTime(), quiet = TimeUnit.SECONDS.toNanos(1), most = TimeUnit.SECONDS.toNanos(5);
+            while (true) {
+                long now = System.nanoTime();
+                boolean heard = lastDown != 0 && lastDown - t0 > 0;
+                if (now - (heard ? lastDown : t0) >= quiet || now - t0 >= most) return;
+                Thread.sleep(50);
+            }
+        }
+
+        /** The same client on a new connection, trying up to TRIES Steam servers: what is under way
+         *  with it (a sign-in the player has not approved yet) can go on. */
+        void reconnect() throws Exception {
+            SteamLog.line("reconnecting");
+            long t0 = System.currentTimeMillis();
+            for (int attempt = 1; ; attempt++) {
+                settle();
+                connected = new CompletableFuture<>();
+                loggedOn = new CompletableFuture<>();
+                SteamLog.clearError();
+                client.connect();
+                try {
+                    awaitConnected();
+                    return;
+                } catch (Exception e) {
+                    SteamLog.line("reconnect " + attempt + " failed: " + SteamLog.describe(e));
+                    if (!retry(attempt, t0)) throw e;
+                }
+            }
         }
 
         String endpoint() {
@@ -251,7 +291,6 @@ final class SteamLink {
      * cancel[0].cancel(true), or it times out), then reads the account's FF7 achievements.
      */
     void signInQr(QrListener l, Future<?>[] cancel) {
-        String err = null;
         Session s0 = null;
         QrAuthSession qs0 = null;
         AuthSessionDetails d = new AuthSessionDetails();
@@ -260,6 +299,8 @@ final class SteamLink {
         // A server can drop the connection before the QR code arrives (a blank panel, then
         // "disconnected from Steam"): try the next server.
         SteamLog.line("QR sign-in started");
+        CompletableFuture<Void> stop = new CompletableFuture<>();
+        if (cancel != null) cancel[0] = stop;
         SteamLog.clearError();
         long t0 = System.currentTimeMillis();
         for (int attempt = 1; qs0 == null; attempt++) {
@@ -270,40 +311,115 @@ final class SteamLink {
                 s0 = t;
             } catch (Throwable e) {
                 t.fail(e, attempt);
-                if (!Session.retry(attempt, t0)) {
+                if (stop.isDone() || !Session.retry(attempt, t0)) {
                     Log.e(TAG, "sign-in failed", e);
-                    l.done(message(e));
+                    l.done(stop.isDone() ? "cancelled" : message(e));
                     return;
                 }
             }
         }
-        final QrAuthSession qs = qs0;
+        String err;
         try (Session s = s0) {
-            qs.setChallengeUrlChanged(new IChallengeUrlChanged() {
-                @Override public void onChanged(QrAuthSession q) { l.qr(q.getChallengeUrl()); }
-            });
-            l.qr(qs.getChallengeUrl());
-            CompletableFuture<AuthPollResult> poll = qs.pollingWaitForResult();
-            if (cancel != null) cancel[0] = poll;
-            AuthPollResult r = poll.get();
-            s.logOn(r.getAccountName(), r.getRefreshToken());
-            synchronized (LOCK) {
-                prefs.edit().putString("account", r.getAccountName()).putString("token", r.getRefreshToken()).apply();
+            AuthPollResult approved = null;
+            for (QrAuthSession qs = qs0; approved == null; ) {
+                qs.setChallengeUrlChanged(new IChallengeUrlChanged() {
+                    @Override public void onChanged(QrAuthSession q) { l.qr(q.getChallengeUrl()); }
+                });
+                l.qr(qs.getChallengeUrl());
                 try {
-                    exchange(s);
-                } catch (Throwable e) {
-                    Log.e(TAG, "first sync failed", e);
-                    err = "signed in, but your FF8 achievements could not be read yet: " + message(e)
-                            + ". Press Sync achievements to try again.";
+                    approved = awaitApproval(qs, stop, s::reconnect);
+                } catch (Exception e) {
+                    // Steam forgets a QR code after a few minutes: show a new one.
+                    AuthenticationException r = refusal(e);
+                    if (r == null || (r.getResult() != EResult.FileNotFound && r.getResult() != EResult.Expired)
+                            || stop.isDone() || System.currentTimeMillis() - t0 > SIGN_IN_MS) throw e;
+                    SteamLog.line("the QR code expired (" + r.getResult() + "): asking for a new one");
+                    try {
+                        qs = new SteamAuthentication(s.client).beginAuthSessionViaQR(d).get(30, TimeUnit.SECONDS);
+                    } catch (Exception lost) {
+                        s.reconnect();
+                        qs = new SteamAuthentication(s.client).beginAuthSessionViaQR(d).get(30, TimeUnit.SECONDS);
+                    }
                 }
             }
-        } catch (java.util.concurrent.CancellationException e) {
-            err = "cancelled";
+            err = signedIn(s, approved);
         } catch (Throwable e) {
-            Log.e(TAG, "sign-in failed", e);
-            err = message(e);
+            err = stop.isDone() ? "cancelled" : message(e);
+            SteamLog.line("QR sign-in ended: " + err);
+            if (!stop.isDone()) Log.e(TAG, "sign-in failed", e);
         }
         l.done(err);
+    }
+
+    interface Reconnect { void run() throws Exception; }
+
+    /** How long a sign-in waits for the player. */
+    private static final long SIGN_IN_MS = 15 * 60_000;
+
+    /**
+     * Waits until the player approves the sign-in in the Steam app.
+     *
+     * Steam closes a connection that has not logged on after about a minute (FF7Recomp GitHub
+     * #170), and Android can cut it while the player is in another app. The sign-in itself lives
+     * on at Steam, so this reconnects and goes on with it. (JavaSteam's own pollingWaitForResult
+     * ends there, with a CancellationException that looked like the player cancelling: the window
+     * closed without a word.)
+     */
+    static AuthPollResult awaitApproval(AuthSession a, CompletableFuture<?> stop, Reconnect reconnect) throws Exception {
+        long end = System.currentTimeMillis() + SIGN_IN_MS;
+        int failures = 0;
+        while (true) {
+            if (stop.isDone()) throw new java.util.concurrent.CancellationException();
+            if (System.currentTimeMillis() > end) throw new IOException("the sign-in took too long. Try again.");
+            try {
+                AuthPollResult r = a.pollAuthSessionStatus().get(30, TimeUnit.SECONDS);
+                if (r != null) return r;
+                failures = 0;
+            } catch (Exception e) {
+                if (refusal(e) != null) throw e;      // Steam's answer, not a lost connection
+                if (stop.isDone()) continue;
+                SteamLog.line("connection lost while waiting for the player: " + SteamLog.describe(e));
+                if (++failures > 5) throw new IOException("the connection to Steam keeps dropping");
+                reconnect.run();
+                continue;                             // ask at once: it may be approved by now
+            }
+            try {
+                stop.get((long) (Math.max(0.1f, a.getPollingInterval()) * 1000), TimeUnit.MILLISECONDS);
+            } catch (java.util.concurrent.TimeoutException | java.util.concurrent.ExecutionException
+                     | java.util.concurrent.CancellationException ignored) {}
+        }
+    }
+
+    /** Steam's own refusal among e's causes, or null (a lost connection, no answer in time). */
+    private static AuthenticationException refusal(Throwable e) {
+        for (; e != null; e = e.getCause())
+            if (e instanceof AuthenticationException) return (AuthenticationException) e;
+        return null;
+    }
+
+    /** Steam approved the sign-in: logs on, keeps the token, reads the account's achievements.
+     *  Returns null, or what to tell the player when the achievements could not be read. */
+    private String signedIn(Session s, AuthPollResult r) throws Exception {
+        try {
+            s.logOn(r.getAccountName(), r.getRefreshToken());
+        } catch (TokenRejected e) {
+            throw e;
+        } catch (Exception e) {                       // Steam closed the connection just then
+            SteamLog.line("log on after the sign-in failed: " + SteamLog.describe(e));
+            s.reconnect();
+            s.logOn(r.getAccountName(), r.getRefreshToken());
+        }
+        synchronized (LOCK) {
+            prefs.edit().putString("account", r.getAccountName()).putString("token", r.getRefreshToken()).apply();
+            try {
+                exchange(s);
+                return null;
+            } catch (Throwable e) {
+                Log.e(TAG, "first sync failed", e);
+                return "signed in, but your FF8 achievements could not be read yet: " + message(e)
+                        + ". Press Sync achievements to try again.";
+            }
+        }
     }
 
     // ------------------------------------------------------------------ sync
