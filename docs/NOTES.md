@@ -763,9 +763,10 @@ repository.
   connection twice, the second time when the next poll is sent. That report ended the new attempt; connecting again
   cancelled it, whose report ended the next one, and so on. Session.settle closes the connection and waits for a quiet second
   before every attempt. A report injected just after an attempt began: before 0 of 4 reconnects, now 4 of 4 (second try).
-- Tested: the emulator with real Steam, the window left open (drops, reconnects, a new code); approval, a drop before the
-  approval, a connection that keeps dropping, an expired code and Cancel against a local stand-in for Steam. Not tested: a
-  real account approving the code. FF8 has no password sign-in (FF7 2.0.73).
+- Tested: the emulator with real Steam, the window left open for 11 minutes (8 drops, 8 reconnects, the code still shown);
+  approval, a drop before the approval, a connection that keeps dropping and Cancel against a local stand-in for Steam.
+  Not seen: Steam expiring a code (it did not in those 11 minutes), so the new code in the window; and a real account
+  approving one. FF8 has no password sign-in (FF7 2.0.73).
 - Only Java changed: the kit is 0.4.35's, so devices do not build anything again.
 
 ## 2026-12-20: 0.4.33 -- the Boost counter is back (#39); Draw by touch, the command window and a GF's box (#38)
