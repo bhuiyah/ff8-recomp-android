@@ -735,7 +735,7 @@ repository.
   battle_menu_full on, the battle opened in the full view (header, tabs, enemy, party, deck, Close).
   Not tested: the Limit button beside Attack (no Limit was ready).
 
-## 2026-12-28: 0.4.37 -- a mod's own code in the moved memory (#41)
+## 2026-12-28: 0.4.37 -- a mod's own code in the moved memory and the header page (#41); enemy HP over the game (#40)
 
 - PSX Triad HD Restoration on: the 2013 game closed about 4 s after Play. Second zip (made right after the crash): native
   backtrace common_create_window -> the game's enter_main 0x470310 -> ff7_interp_run. The mod's hext patches 0x470313; the
@@ -751,6 +751,15 @@ repository.
 - Tested: tools/tail_code_test.sh (emulator, x86_64 and arm64; the old interpreter fails it the way the report does), and
   2999 runs of real code against the lift, none different. The mod itself was not run (no copy here).
 - Not covered: translated code calling a pointer to added code up there (a table patched to point at it).
+- Thor (2026-12-30, the mod itself, 1.7 from the Tsunamods catalog, 2013 edition): the title screen came up (the old crash
+  point), then the first field load crashed: FAULT in 0x462AD0, eip 0x400740 reading zeros. The mod also writes 34 bytes into
+  the exe's header page (0x4611B3 jumps to 0x400740), and ff8_hext.cpp skipped header writes (FF7Recomp #134's rule, where
+  that page is unmapped). FF8's page is mapped (ff8_tail.c reserves from 0x400000), so the writes now land and the code
+  runs in the interpreter. After that: Balamb Garden's hall loaded and walked about, 18 hext files applied, no fault. Not
+  played: a card match with the mod.
+- #40 Enemy HP over the game (Settings > Screen, `hp_over_game`, off): BattleHud's enemy part, each name with its HP and
+  bar, drawn whenever the second screen's battle menu isn't (BattleHud(ctx, enemiesAlways)); no party part, as the game's
+  own list is on screen. Thor: battle menu off, two Mesmerize with their HP top left, the game's party list as before.
 
 ## 2026-12-29: 0.4.36 -- the Steam sign-in goes on when Steam closes the connection (FF7Recomp 2.0.76, its #170)
 

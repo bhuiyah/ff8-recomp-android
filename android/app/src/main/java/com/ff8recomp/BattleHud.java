@@ -32,6 +32,9 @@ final class BattleHud extends View {
     private volatile GameFont font;
     private JSONObject state = new JSONObject();
     private boolean shown;
+    /** #40: Settings > Screen > Enemy HP over the game: the enemies' part on one screen too, with their HP. */
+    private final boolean enemiesAlways;
+    private boolean enemiesOnly;   // drawn for #40 alone: no party (the game's own list is on screen)
 
     private static final int WHITE = 0xFFFFFFFF, GOLD = 0xFFFFD24A, LOW = 0xFFFF9A6A;
 
@@ -42,15 +45,18 @@ final class BattleHud extends View {
                 state = new JSONObject(CompanionView.snapshot());
                 battle = "battle".equals(state.optString("mode"));
             } catch (Exception e) { state = new JSONObject(); }
-            boolean on = battle && CompanionView.battleMenuActive();
+            boolean menu = CompanionView.battleMenuActive();
+            boolean on = battle && (menu || enemiesAlways);
+            enemiesOnly = !menu;
             if (on || shown) invalidate();
             shown = on;
             handler.postDelayed(this, battle ? 66 : 400);
         }
     };
 
-    BattleHud(Context c) {
+    BattleHud(Context c, boolean enemiesAlways) {
         super(c);
+        this.enemiesAlways = enemiesAlways;
         setFocusable(false);
         setClickable(false);
         setWillNotDraw(false);
@@ -114,11 +120,17 @@ final class BattleHud extends View {
             float x = x0 + col * (colW + gapX), y = y0 + row * rowH;
             boolean lit = (hand & (1 << (e.optInt("slot") + 3))) != 0;
             String nm = labels.get(e.optInt("slot"));
-            label(c, (lit ? "▸ " : "") + nm, x, y + 30 * s, 32 * s, colW, lit ? GOLD : WHITE, Paint.Align.LEFT);
             double f = (double) e.optInt("hp") / Math.max(1, e.optInt("mhp"));
+            if (enemiesOnly) {         // #40: the HP itself beside the name
+                String hp = String.valueOf(e.optInt("hp"));
+                float hw = Math.min(colW * 0.42f, measure(hp, 30 * s));
+                label(c, nm, x, y + 30 * s, 32 * s, colW - hw - 12 * s, WHITE, Paint.Align.LEFT);
+                label(c, hp, x + colW, y + 30 * s, 30 * s, colW * 0.42f, f <= 0.25 ? LOW : WHITE, Paint.Align.RIGHT);
+            } else label(c, (lit ? "▸ " : "") + nm, x, y + 30 * s, 32 * s, colW, lit ? GOLD : WHITE, Paint.Align.LEFT);
             bar(c, x, y + 42 * s, colW, 7 * s, f, hpColor(f), s);
             k++;
         }
+        if (enemiesOnly) return;
 
         // the party, bottom right: name and HP, an HP bar, a thin ATB line
         JSONArray party = state.optJSONArray("party");

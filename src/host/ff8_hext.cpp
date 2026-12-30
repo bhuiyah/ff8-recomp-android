@@ -71,7 +71,7 @@ int ff7_functions_covering(uint32_t va, uint32_t n, uint32_t *out, int max) {
 namespace {
 
 constexpr uint32_t IMAGE_LO = GAME_IMAGE_LO, IMAGE_HI = GAME_IMAGE_HI;   // game_image.h
-constexpr uint32_t HEADER_LO = 0x00400000u;                              // the exe's PE header page, unmapped
+constexpr uint32_t HEADER_LO = 0x00400000u;                              // the exe's PE header page (ff8_tail.c maps it, zeroed)
 constexpr uint32_t TEXT_LO = GAME_TEXT_LO, TEXT_HI = GAME_TEXT_HI;
 constexpr uint32_t STATIC_LO = 0x6B000000u, STATIC_HI = 0x6B010000u;   // FFNx's guest static block
 
@@ -87,7 +87,7 @@ bool readable(uint32_t va, uint32_t n) {
     guest_alloc_arena(&lo, &hi);   // the heap and VirtualAlloc ranges (ff8_boot.c may move them)
     uint32_t vlo, vhi;
     ff7_virtual_range(&vlo, &vhi);
-    return (va >= IMAGE_LO && e <= IMAGE_HI) || (va >= GAME_TAIL_LO && e <= GAME_TAIL_HI) || (va >= lo && e <= hi) || (va >= vlo && e <= vhi) ||
+    return (va >= HEADER_LO && e <= IMAGE_HI) || (va >= GAME_TAIL_LO && e <= GAME_TAIL_HI) || (va >= lo && e <= hi) || (va >= vlo && e <= vhi) ||
            (va >= STATIC_LO && e <= STATIC_HI);
 }
 
@@ -185,11 +185,12 @@ void apply_one(const std::string &mod, const std::string &file, const std::strin
     } done{ mod, file, before, c };
     ff7mods::HextResult r = ff7mods::hext_run(text, honour_delay, read32,
         [&](uint32_t va, const uint8_t *orig, uint32_t n) {
-            // The exe's PE header (DOS stub, section table) is not mapped here. On Windows a write
-            // there lands but changes nothing: the loader has already read it. Mods do write it
-            // (section flags after "+400000": FF7Recomp 2.0.40, #134 there): those bytes are
-            // skipped and the file goes on, instead of stopping at them.
-            if (va >= HEADER_LO && (uint64_t)va + n <= IMAGE_LO) { c.header_writes++; return; }
+            // The exe's PE header page. FF7Recomp skips writes here (unmapped there: its #134,
+            // section flags after "+400000"); FF8's page is mapped (ff8_tail.c reserves from
+            // 0x400000), and mods put code of their own in its unused end: PSX Triad HD
+            // Restoration jumps from 0x4611B3 to 0x400740 (#41). So the bytes land, as on Windows,
+            // and run in the interpreter; they are counted to say so in the log.
+            if (va >= HEADER_LO && (uint64_t)va + n <= IMAGE_LO) c.header_writes++;
             va = tail_va(va);
             std::vector<uint8_t> moved(orig, orig + n);
             for (uint32_t i = 0; i + 4 <= n && va < IMAGE_HI; i++) {   // an address written into the program
@@ -246,7 +247,7 @@ void apply_one(const std::string &mod, const std::string &file, const std::strin
     }
     c.files++;
     if (c.header_writes > before.header_writes)
-        std::fprintf(stderr, "[hext] %s %s: %d write(s) to the exe header skipped (no effect once the game runs)\n",
+        std::fprintf(stderr, "[hext] %s %s: %d write(s) to the exe header page (a mod's own code or data there)\n",
                      mod.c_str(), file.c_str(), c.header_writes - before.header_writes);
     if (!r.error.empty()) {
         c.errors++;

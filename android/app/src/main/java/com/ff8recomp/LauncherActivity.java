@@ -2932,6 +2932,14 @@ public class LauncherActivity extends Activity {
             panelBox.setChecked(prefs.getBoolean("panel_button", false));
             panelBox.setOnCheckedChangeListener((b, on) -> prefs.edit().putBoolean("panel_button", on).apply());
             col.addView(panelBox);
+            CheckBox hpBox = new CheckBox(this);   // #40
+            hpBox.setText("Enemy HP over the game\nIn battle, each enemy's name, HP and an HP bar in the game's top-left corner, "
+                    + "with no panels open and no Scan needed");
+            hpBox.setTextColor(TEXT);
+            hpBox.setTextSize(16);
+            hpBox.setChecked(prefs.getBoolean("hp_over_game", false));
+            hpBox.setOnCheckedChangeListener((b, on) -> prefs.edit().putBoolean("hp_over_game", on).apply());
+            col.addView(hpBox);
             col.addView(space(16));
         }
         col.addView(heading("On-screen controls"));
@@ -4609,6 +4617,7 @@ public class LauncherActivity extends Activity {
                     .putExtra("ds_view", prefs.getBoolean("ds_view", false))
                     .putExtra("ds_view_below", prefs.getBoolean("ds_view_below", false))
                     .putExtra("battle_menu", prefs.getBoolean("battle_menu", true))
+                    .putExtra("hp_over_game", prefs.getBoolean("hp_over_game", false))   // #40
                     .putExtra("battle_menu_hide", prefs.getBoolean("battle_menu_hide", true))
                     .putExtra("battle_menu_full", prefs.getBoolean("battle_menu_full", false))
                     .putExtra("crt_filter", prefs.getBoolean("crt_filter", false))
