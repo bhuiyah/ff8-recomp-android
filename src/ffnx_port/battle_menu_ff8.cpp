@@ -618,3 +618,21 @@ extern "C" unsigned short ff8_bm_filter_pad(unsigned short in) {
     }
     return in & (unsigned short)~(PAD_UP | PAD_DOWN | PAD_LEFT | PAD_RIGHT);
 }
+
+// Auto escape (FF7Recomp #166): while it is on, the pad the game reads has L2 + R2 held in every
+// battle the party may run from. The game runs when its pad has both (0x4A85CC: [pad + 0x10] & 3,
+// counted in 0x1D6D638); 0x486151 refuses ("can't escape") while bit 0 of the battle's flags
+// 0x1CFF6E2 is set: the encounter's own flag (scene.out byte 1, OR'd in at 0x47D554) or a battle
+// script's (0x48992F sets it, 0x48993B clears it). So bosses are played as usual. Off at each start.
+namespace { std::atomic<bool> g_auto_escape{ false }; }
+extern "C" void ff8_auto_escape_toggle() {
+    g_auto_escape = !g_auto_escape.load();
+    std::fprintf(stderr, "[boosters] auto escape %s\n", g_auto_escape.load() ? "on" : "off");
+}
+extern "C" int ff8_auto_escape_on() { return g_auto_escape.load() ? 1 : 0; }
+extern "C" int ff8_auto_escape_hold() {
+    if (!g_auto_escape.load(std::memory_order_relaxed)) return 0;
+    struct game_mode *m = getmode_cached();
+    if (!m || m->driver_mode != MODE_BATTLE) return 0;
+    return (rd<uint16_t>(0x1CFF6E2) & 1) ? 0 : 1;
+}

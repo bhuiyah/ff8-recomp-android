@@ -69,6 +69,7 @@ public class TestControl extends BroadcastReceiver {
                                        "touch_extra", "touch_lstick", "touch_float", "touch_single", "panel_button", "missables", "panel_dim", "guide_button", "hp_over_game", "ds_view", "ds_view_below", "battle_menu", "battle_menu_hide", "battle_menu_full", "cache_refresh", "modcache_clear_on_close", "pip", "catch_up", "quick_launch", "launcher_rotate" })
             TYPES.put(k, Boolean.class);
         TYPES.put("quickboot", String.class);
+        TYPES.put("guide_app", String.class);          // "", gametwin, pixelguide (GuideApp, FF7Recomp #168)
         TYPES.put("touch_hidden", String.class);          // Buttons shown: "L2,R2,DPAD" hides these (FF7Recomp #88)
         TYPES.put("touch_layout", String.class);
         TYPES.put("touch_layout_square", String.class);   // a foldable's inner screen (#66)

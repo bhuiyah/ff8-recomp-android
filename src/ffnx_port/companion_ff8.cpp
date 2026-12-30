@@ -19,6 +19,7 @@
 #include "cfg.h"
 #include <vector>
 #include <cctype>
+extern "C" int ff8_auto_escape_on();   // battle_menu_ff8.cpp
 extern "C" unsigned ff7_achievements_last(char *title, unsigned size, unsigned *points);   // achievements.cpp
 
 extern "C" void ff7_ss_location(char *out, unsigned n, uint32_t *play_seconds);   // savestate_ffnx.cpp
@@ -353,11 +354,12 @@ std::string ff8_companion_snapshot() {
     j.reserve(8192);
     char b[512];
     snprintf(b, sizeof b, "{\"ready\":1,\"game\":\"ff8\",\"mode\":\"%s\",\"loc\":\"%s\",\"gil\":%u,\"time\":%u,\"speed2x\":%d,\"cine\":0,"
-             "\"speed\":%d,\"speedx\":\"%g\",\"noenc\":%d,\"bplus\":0,\"fpsmode\":%ld,\"disc\":%u,\"sc\":%u,",
+             "\"speed\":%d,\"speedx\":\"%g\",\"noenc\":%d,\"esc\":%d,\"bplus\":0,\"fpsmode\":%ld,\"disc\":%u,\"sc\":%u,",
              mode_name(mode), loc, sm->gil, seconds, gamehacks.companionSpeedhackEnabled() ? 1 : 0,
              gamehacks.companionSpeedhackEnabled() ? std::max(2, (int)gamehacks.getCurrentSpeedhack()) : 1,
              gamehacks.companionSpeedhackEnabled() ? gamehacks.getCurrentSpeedhack() : 1.0,   // 1.5x shown as such (#18)
              gamehacks.companionBattlesWanted() ? 0 : 1,
+             ff8_auto_escape_on(),   // FF7Recomp #166
              ff8_fps_limiter,   // the frame rate now (#25: the bottom screen's Battle FPS button)
              (unsigned)*(const uint32_t *)&sm->header.curr_disk + 1,
              (unsigned)sm->field.game_moment);   // field var 256, the story's progress: missable warnings (Missables.java)

@@ -735,6 +735,25 @@ repository.
   battle_menu_full on, the battle opened in the full view (header, tabs, enemy, party, deck, Close).
   Not tested: the Limit button beside Attack (no Limit was ready).
 
+## 2026-12-30: 0.4.38 -- FF7Recomp 2.0.80 parity: auto escape, the guide app, the updater's window, the ARM64 message
+
+- Auto escape (FF7 #166): companion command 8 flips battle_menu_ff8.cpp's g_auto_escape ("esc" in the snapshot, off at each
+  start). While on, ff7_platform_pad_state holds both triggers (L2 + R2) in a battle the party may run from. The game: 0x4A85CC
+  sets 0x1D74E98 while its pad has [pad + 0x10] & 3 (L2 + R2) and counts the frames in 0x1D6D638; 0x486130 refuses (0x1D27B0D = 1)
+  while bit 0 of the battle's flags 0x1CFF6E2 is set. That bit is the encounter's (scene.out byte 1, OR'd at 0x47D554: 135
+  of 1024 encounters have it, the bosses and scripted ones) or a battle script's (0x48992F sets, 0x48993B clears). Run:
+  0x486313 sets 0x1CFF6E7 = 2. The DS view's More page (right column, now eight rows of 112) and the panels' button row
+  (Escape, before Leave; with eight buttons Battle FPS reads "15 FPS") have it; FF8 has no hotkeys page.
+- Guide app (FF7 #168): GuideApp.java and GuideInstaller.java as FF7Recomp's (Game Twin com.twinlore.app or Pixel Guide; the
+  download checked against GitHub's SHA-256); Settings > Screen > Guide app ("guide_app", read by CompanionView from the prefs).
+- Updater (FF9's find, FF7 2.0.80): Android's install window starts with CLEAR_TASK.
+- A build on an Android that can't run ARM64 programs (FF7 #169): GameBuild.NOT_ARM's plain message.
+- Not ported: full EXP for the bench (FF7 #171). FF8 gives members outside the party no EXP at all and scales enemies by
+  level, so it would be a change to the game's balance, not a fix.
+- Thor (Remastered, save30 on the Great Plains of Esthar): Auto escape from the DS view's More page ("[boosters] auto escape
+  on"), a battle with two Mesmerize, nothing pressed: the party turned and ran, 0 EXP with both enemies up. The panels' row
+  with Escape lit. Not seen: a boss with it on (no save before one), the guide app choice, the updater and the ARM64 message.
+
 ## 2026-12-28: 0.4.37 -- a mod's own code in the moved memory and the header page (#41); enemy HP over the game (#40)
 
 - PSX Triad HD Restoration on: the 2013 game closed about 4 s after Play. Second zip (made right after the crash): native

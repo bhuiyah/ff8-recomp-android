@@ -390,6 +390,7 @@ std::string build_snapshot() {
 // 5 battle enhancement on/off (boosters.cpp), 6 FF8's frame rate Original speed <-> Fast battles (#25).
 std::string ff8_companion_snapshot();                           // companion_ff8.cpp
 extern "C" void ff8_achievements_frame();                       // achievements.cpp
+extern "C" void ff8_auto_escape_toggle();                       // battle_menu_ff8.cpp
 
 extern "C" void ff7_companion_frame() {
     if (ff8) {
@@ -403,6 +404,7 @@ extern "C" void ff7_companion_frame() {
         case 2: ff7_savestate_request(0, "current"); break;
         case 3: ff7_savestate_request(1, "current"); break;
         case 6: ff8_boosters_frame_rate_command(); break;   // Original speed <-> Fast battles (#25, boosters.cpp)
+        case 8: ff8_auto_escape_toggle(); break;            // auto escape (FF7Recomp #166, battle_menu_ff8.cpp)
         default: break;
         }
         static auto last8 = std::chrono::steady_clock::time_point{};

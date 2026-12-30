@@ -899,21 +899,26 @@ final class DsView {
         cloth(false);
         fill.setColor(0x70000000);
         c.drawRect(0, 0, W, H, fill);
-        boolean fast = s.optInt("speed", 1) > 1, none = s.optInt("noenc") == 1;
+        boolean fast = s.optInt("speed", 1) > 1, none = s.optInt("noenc") == 1, esc = s.optInt("esc") == 1;
         Object[][] a = { { "Junction", K_PAGE, JUNCTION }, { "Magic", K_PAGE, MAGIC }, { "GF", K_PAGE, GF }, { "Items", K_PAGE, ITEMS }, { "Cards", K_PAGE, CARDS },
                 { "Can be missed", K_PAGE, MISSABLE }, { "Records", K_PAGE, RECORDS } };
         Object[][] b = { { battle ? "Cancel" : "Open Menu", K_MENU, 0 }, { "Save state", K_CMD, CompanionView.CMD_SAVE }, { "Load state", K_CMD, CompanionView.CMD_LOAD },
                 { fast ? "Speed " + CompanionView.speedText(s) + "x" : "Speed", K_CMD, CompanionView.CMD_SPEED },
-                { none ? "Battles off" : "Battles on", K_CMD, CompanionView.CMD_BATTLES }, { v.battleFpsText(), K_CMD, CompanionView.CMD_FPS }, { v.guideButton() ? "Guide" : "", K_GUIDE, 0 } };
+                { none ? "Battles off" : "Battles on", K_CMD, CompanionView.CMD_BATTLES }, { v.battleFpsText(), K_CMD, CompanionView.CMD_FPS },
+                { esc ? "Auto escape on" : "Auto escape", K_CMD, CompanionView.CMD_ESCAPE },   // FF7Recomp #166
+                { v.guideButton() ? "Guide" : "", K_GUIDE, 0 } };
         window(60, 24, 540, 920, DsArt.T_NONE, 1);
         window(608, 24, 572, 920, DsArt.T_NONE, 1);
         for (int i = 0; i < 7; i++) {
             float y = 36 + i * 128;
-            boolean on = i == 3 && fast || i == 4 && none;
             fit((String) a[i][0], 150, y + 64, 44, 420, i == 5 && v.missables() != null ? GOLD : WHITE, 0);
-            fit((String) b[i][0], 690, y + 64, 44, 470, on ? YELLOW : WHITE, 0);
             hit(64, y, 532, 128, (Integer) a[i][1], (Integer) a[i][2]);
-            if (!((String) b[i][0]).isEmpty()) hit(612, y, 564, 128, (Integer) b[i][1], (Integer) b[i][2]);
+        }
+        for (int i = 0; i < b.length; i++) {   // eight on the right: rows of 112
+            float y = 32 + i * 112;
+            boolean on = i == 3 && fast || i == 4 && none || i == 6 && esc;
+            fit((String) b[i][0], 690, y + 56, 44, 470, on ? YELLOW : WHITE, 0);
+            if (!((String) b[i][0]).isEmpty()) hit(612, y, 564, 112, (Integer) b[i][1], (Integer) b[i][2]);
         }
         button(60, 952, 540, 116, "Leave the game", K_LEAVE, 0, WHITE);   // asks first (FF9Recomp #123)
         button(608, 952, 572, 116, "Close", K_PAGE, HOME, WHITE);

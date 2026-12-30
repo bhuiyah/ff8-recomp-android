@@ -174,7 +174,8 @@ final class Updater {
             int st = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
             if (st == PackageInstaller.STATUS_PENDING_USER_ACTION) {
                 Intent confirm = intent.getParcelableExtra(Intent.EXTRA_INTENT);
-                if (confirm != null) ctx.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                // CLEAR_TASK (FF9Recomp, FF7Recomp 2.0.80): a window left open belongs to the try before, and NEW_TASK alone would only bring that one back
+                if (confirm != null) ctx.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
                 status = "Waiting for you to confirm the update";
                 return;
             }

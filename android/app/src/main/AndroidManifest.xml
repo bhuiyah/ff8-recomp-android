@@ -23,6 +23,7 @@
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
     <!-- Pixel Guide: the bottom screen's book opens it when it is installed (CompanionView) -->
     <queries>
+        <package android:name="com.twinlore.app" />
         <package android:name="app.nanostack.pixelguide" />
     </queries>
 

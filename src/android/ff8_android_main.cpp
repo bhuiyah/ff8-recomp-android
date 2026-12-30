@@ -201,6 +201,7 @@ extern "C" uint32_t hle_first_hwnd(void);
 extern "C" void ff7_platform_pad_autofire(int on) { g_autofire.store(on != 0); }
 
 extern "C" unsigned short ff8_bm_filter_pad(unsigned short buttons) __attribute__((weak));
+extern "C" int ff8_auto_escape_hold() __attribute__((weak));   // battle_menu_ff8.cpp (FF7Recomp #166)
 
 extern "C" int ff7_platform_pad_state(unsigned index, ff7_pad_state *out) {
     if (index != 0) return 0;          // the Thor's built-in controls (and any paired pad) are pad 0
@@ -224,6 +225,8 @@ extern "C" int ff7_platform_pad_state(unsigned index, ff7_pad_state *out) {
     }
     // the bottom screen's battle menu: the real D-pad follows its layout (src/ffnx_port/battle_menu_ff8.cpp)
     if (ff8_bm_filter_pad) out->buttons = ff8_bm_filter_pad(out->buttons);
+    // Auto escape: L2 + R2 (the triggers) held while the party may run
+    if (ff8_auto_escape_hold && ff8_auto_escape_hold()) { out->left_trigger = 255; out->right_trigger = 255; }
     // the launcher's presses mean menu / OK / cancel: on the buttons the game now has for them (#34)
     if (g_inject && std::chrono::steady_clock::now() - g_inject_since > std::chrono::milliseconds(1500)) {
         std::fprintf(stderr, "[pad] the app's press %04X held over 1.5 s: let go\n", g_inject);

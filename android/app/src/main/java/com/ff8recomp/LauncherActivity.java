@@ -2822,13 +2822,37 @@ public class LauncherActivity extends Activity {
             dimBox.setOnCheckedChangeListener((b, on) -> prefs.edit().putBoolean("panel_dim", on).commit());
             col.addView(dimBox);
             CheckBox guideBox = new CheckBox(this);   // FF9Recomp #123, as FF7Recomp 2.0.69
-            guideBox.setText("Guide button\nThe book on the second screen, which opens the Pixel Guide app (or offers to install it). "
+            guideBox.setText("Guide button\nThe book on the second screen, which opens a guide app (or offers to install it). "
                     + "Off: no book, in the DS view and on the panels");
             guideBox.setTextColor(TEXT);
             guideBox.setTextSize(16);
             guideBox.setChecked(prefs.getBoolean("guide_button", true));
             guideBox.setOnCheckedChangeListener((b, on) -> prefs.edit().putBoolean("guide_button", on).commit());
             col.addView(guideBox);
+            // FF7Recomp #168: which guide app the book opens (GuideApp)
+            col.addView(text("Guide app", 16, TEXT));
+            RadioGroup gag = new RadioGroup(this);
+            final String[] gaKeys = { "", GuideApp.GAME_TWIN.key, GuideApp.PIXEL_GUIDE.key };
+            final String[] gaNames = { "Automatic", GuideApp.GAME_TWIN.label, GuideApp.PIXEL_GUIDE.label };
+            final String[] gaNotes = { "the one you have installed; Game Twin when you have both or neither",
+                                       "free; Android 13 or newer",
+                                       "the free edition holds one game at a time" };
+            String gaCur = prefs.getString("guide_app", "");
+            for (int k = 0; k < gaKeys.length; k++) {
+                RadioButton rb = new RadioButton(this);
+                rb.setId(View.generateViewId());
+                android.text.SpannableString label = new android.text.SpannableString(gaNames[k] + "   " + gaNotes[k]);
+                label.setSpan(new android.text.style.ForegroundColorSpan(DIM), gaNames[k].length(), label.length(), 0);
+                label.setSpan(new android.text.style.RelativeSizeSpan(0.85f), gaNames[k].length(), label.length(), 0);
+                rb.setText(label);
+                rb.setTextColor(TEXT);
+                rb.setTextSize(16);
+                final String choice = gaKeys[k];
+                rb.setOnClickListener(v -> prefs.edit().putString("guide_app", choice).commit());
+                gag.addView(rb);
+                if (gaKeys[k].equals(gaCur)) rb.setChecked(true);
+            }
+            col.addView(gag);
             // Missable warnings (Missables.java, as FF9Recomp 1.0): read by the panels when the game starts
             CheckBox missBox = new CheckBox(this);
             missBox.setText("Missable warnings\nOn the panels' Auto tab: what can only be done in the stretch of the story "

@@ -355,6 +355,10 @@ final class GameBuild {
         } catch (Throwable e) {
             Log.e(TAG, "build failed", e);
             error = e.getMessage() != null ? e.getMessage() : e.toString();
+            if (NOT_ARM.matcher(error).find()) {   // FF7Recomp #169 (build.log has the original)
+                error = "this Android can't run ARM64 programs. BlueStacks and other Android emulators on a PC with an Intel or AMD "
+                        + "processor only translate apps, not the programs that build the game. It needs a phone, tablet or handheld with an ARM64 processor.";
+            }
             return error;
         } finally {
             pauseRequested = false;
@@ -516,6 +520,9 @@ final class GameBuild {
     private final List<String> prefix = new ArrayList<>();
     private int coreCount;
     private boolean plain;       // no prefix: the device refused it during the build (FF7Recomp #146)
+    /** FF7Recomp #169 (BlueStacks): where the kernel can't run an ARM64 program, nice hands the file to
+     *  the shell, which reads it as a script: "syntax error: unexpected ')'". Without nice: error=8. */
+    private static final Pattern NOT_ARM = Pattern.compile("syntax error: unexpected|Exec format error");
     private static final Pattern REFUSED = Pattern.compile("\\b(taskset|nice): ");
 
     /** Whether a command can be started behind these words (FF7Recomp #146: a Redmi Note 13 Pro's

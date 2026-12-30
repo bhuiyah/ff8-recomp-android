@@ -49,7 +49,7 @@ public class CompanionView extends View {
     private static native void nativeBattleTap(float x, float y);
     private static native void nativeBattleBack();
 
-    static final int CMD_SPEED = 1, CMD_SAVE = 2, CMD_LOAD = 3, CMD_BATTLES = 4, CMD_BPLUS = 5, CMD_FPS = 6, CMD_LEAVE = -1 /* handled here */;   // companion.cpp / boosters.cpp
+    static final int CMD_SPEED = 1, CMD_SAVE = 2, CMD_LOAD = 3, CMD_BATTLES = 4, CMD_BPLUS = 5, CMD_FPS = 6, CMD_ESCAPE = 8 /* FF7Recomp #166 */, CMD_LEAVE = -1 /* handled here */;   // companion.cpp / boosters.cpp
     private static final int PAD_Y = 0x8000;   // Triangle: the game's main menu
 
     // FF7's menu colours
@@ -85,6 +85,7 @@ public class CompanionView extends View {
         new Button("Battles", "🛡", CMD_BATTLES, 0),
         new Button("Battle+", "✚", CMD_BPLUS, 0),
         new Button("Battle FPS", "🎞", CMD_FPS, 0),      // FF8 (#25): Original speed <-> Fast battles
+        new Button("Escape", "🏃", CMD_ESCAPE, 0),       // auto escape (FF7Recomp #166)
         new Button("Leave", "⏏", CMD_LEAVE, 0),          // FF9Recomp #123: last; it asks first (FF8's panels have no Extras tab)
     };
     private Button pressed;
@@ -131,14 +132,16 @@ public class CompanionView extends View {
 
     // Pixel Guide (a game guide app, requested in the comments): a book at the top right opens
     // it here on the bottom screen; when it is not installed the book offers to install it.
-    static final String GUIDE_PACKAGE = "app.nanostack.pixelguide";
+    // FF7Recomp #168: GuideApp, Game Twin or Pixel Guide (Settings > Second screen > Guide app)
+    private String guideSetting = "";
+    private GuideApp guideApp = GuideApp.GAME_TWIN;
     private android.content.Intent guide;          // null: not installed
     private long guideCheckedAt;
 
     private void refreshGuide() {
         guideCheckedAt = android.os.SystemClock.uptimeMillis();
-        try { guide = getContext().getPackageManager().getLaunchIntentForPackage(GUIDE_PACKAGE); }
-        catch (RuntimeException e) { guide = null; }
+        guideApp = GuideApp.pick(getContext(), guideSetting);
+        guide = guideApp.launchIntent(getContext());
     }
     private final RectF bookBox = new RectF();
     private boolean bookPressed;
@@ -212,7 +215,9 @@ public class CompanionView extends View {
         android.content.SharedPreferences lp = c.getSharedPreferences("launcher", Context.MODE_PRIVATE);
         missOn = lp.getBoolean("missables", true);   // Settings > Screen
         dimScenes = lp.getBoolean("panel_dim", true);
-        guideButton = lp.getBoolean("guide_button", true);   // FF9Recomp #123: Settings > Screen
+        guideButton = lp.getBoolean("guide_button", true);
+        guideSetting = lp.getString("guide_app", "");   // FF7Recomp #168
+        refreshGuide();   // FF9Recomp #123: Settings > Screen
         missTestSc = lp.getInt("miss_test_sc", 0);
         final Context app = c.getApplicationContext();
         new Thread(() -> {
@@ -1847,7 +1852,8 @@ public class CompanionView extends View {
             boolean on = (b.cmd == CMD_SPEED && state.optInt("speed", 1) > 1)
                     || (b.cmd == CMD_BATTLES && state.optInt("noenc") == 1)
                     || (b.cmd == CMD_BPLUS && state.optInt("bplus") == 1)
-                    || (b.cmd == CMD_FPS && fps == 2);
+                    || (b.cmd == CMD_FPS && fps == 2)
+                    || (b.cmd == CMD_ESCAPE && state.optInt("esc") == 1);
             button(c, b.box, on);
             if (b == pressed) {
                 fill.setColor(0x55FFFFFF);
@@ -1856,7 +1862,8 @@ public class CompanionView extends View {
             String t = (battle && b.pad == PAD_Y) ? "Back" : b.label;
             if (b.cmd == CMD_SPEED && state.optInt("speed", 1) > 1) t = "Speed " + speedText(state) + "×";
             else if (b.cmd == CMD_BATTLES && state.optInt("noenc") == 1) t = "No battles";
-            else if (b.cmd == CMD_FPS) t = fps == 2 ? "Battles 30 FPS" : "Battles 15 FPS";
+            else if (b.cmd == CMD_FPS) t = per >= 8 ? (fps == 2 ? "30 FPS" : "15 FPS") : fps == 2 ? "Battles 30 FPS" : "Battles 15 FPS";   // eight: its icon says battles
+            else if (b.cmd == CMD_ESCAPE && state.optInt("esc") == 1) t = "Escaping";
             emoji.setTextSize(30 * u);
             emoji.setColor(WHITE);
             c.drawText(b.icon, b.box.centerX(), b.box.top + bh * 0.40f, emoji);
@@ -1955,7 +1962,7 @@ public class CompanionView extends View {
             getContext().startActivity(i, o.toBundle());
             GameActivity.guideOpened(getDisplay() != null ? getDisplay().getDisplayId() : -1);
         } catch (RuntimeException e) {
-            flash = "Pixel Guide could not open";
+            flash = guideApp.label + " could not open";
             flashUntil = System.currentTimeMillis() + 2500;
             invalidate();
         }
@@ -1996,7 +2003,7 @@ public class CompanionView extends View {
     void guideTap() {
         refreshGuide();                      // installed or removed meanwhile
         if (guide != null) openGuide();
-        else GuideInstaller.start(getContext(), getDisplay() != null ? getDisplay().getDisplayId() : -1);
+        else GuideInstaller.start(getContext(), guideApp, getDisplay() != null ? getDisplay().getDisplayId() : -1);
     }
     void command(int cmd) { for (Button b : buttons) if (b.cmd == cmd && b.pad == 0) fire(b); }
     void menuTap() { for (Button b : buttons) if (b.pad == PAD_Y) fire(b); }
@@ -2614,7 +2621,7 @@ public class CompanionView extends View {
             else if (h.kind == BM_GUIDE) {
                 refreshGuide();              // installed or removed meanwhile
                 if (guide != null) openGuide();
-                else GuideInstaller.start(getContext(), getDisplay() != null ? getDisplay().getDisplayId() : -1);
+                else GuideInstaller.start(getContext(), guideApp, getDisplay() != null ? getDisplay().getDisplayId() : -1);
             }
             else {
                 if (h.kind == BM_LIMIT) { bmPicked = bmLimitName; bmPickedElem = 0; bmLimitPicked = android.os.SystemClock.uptimeMillis(); }
@@ -2701,7 +2708,7 @@ public class CompanionView extends View {
                 if (bookBox.contains(x, y)) {
                     refreshGuide();          // installed or removed meanwhile
                     if (guide != null) openGuide();   // new, or in front again where it was left (#30)
-                    else GuideInstaller.start(getContext(), getDisplay() != null ? getDisplay().getDisplayId() : -1);
+                    else GuideInstaller.start(getContext(), guideApp, getDisplay() != null ? getDisplay().getDisplayId() : -1);
                 }
                 invalidate();
                 return true;
