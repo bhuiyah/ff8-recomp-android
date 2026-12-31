@@ -42,7 +42,7 @@ PCRECOMP = os.environ.get("PCRECOMP", os.path.normpath(os.path.join(HERE, "..", 
 for sub in ("pe", "disasm", "lift"):
     sys.path.insert(0, os.path.join(PCRECOMP, "tools", sub))
 
-from capstone import Cs, CS_ARCH_X86, CS_MODE_32  # noqa: E402
+from capstone import Cs, CS_ARCH_X86, CS_MODE_32, CS_GRP_JUMP, CS_GRP_CALL  # noqa: E402
 from pe_analyze import analyze_pe, build_iat_map   # noqa: E402
 import disasm32                                     # noqa: E402
 from disasm32 import Disassembler, Function, BasicBlock, Instruction  # noqa: E402
@@ -116,17 +116,26 @@ def manifest_patches(manifest_paths, img, base, md, fds):
     so whatever FFNx writes at run time takes effect. Every other write (opcodes, NOPs,
     copied instruction sequences, a call written over a non-call) becomes a variant: the
     patched instructions, lifted next to the original ones and chosen at run time by
-    comparing the bytes in memory (dword values masked out)."""
+    comparing the bytes in memory (dword values masked out).
+
+    A dword write is a value only where it is exactly an instruction's 32-bit immediate or
+    displacement. FFNx also writes dwords across instructions (0x797774: "add esp, 8; mov eax,
+    [x]" becomes "...; mov eax, x", GitHub #43) and over a 16-bit immediate and the bytes before
+    it (0x6626FC): the bytes such a write changes are code, a variant as any other."""
     patch_sites, variants = set(), {}
     if not manifest_paths:
         return patch_sites, variants
     # Original instruction boundaries of every catalogued function.
-    starts, ends = set(), set()
+    starts, ends, operands = set(), set(), set()
     for fd in fds:
         for s, e, _succ, _ex in fd["blocks"]:
             for ins in md.disasm(img[s - base:e - base], s):
                 starts.add(ins.address)
                 ends.add(ins.address + ins.size)
+                if ins.imm_size == 4 and ins.imm_offset and not (ins.group(CS_GRP_JUMP) or ins.group(CS_GRP_CALL)):
+                    operands.add(ins.address + ins.imm_offset)
+                if ins.disp_size == 4 and ins.disp_offset:
+                    operands.add(ins.address + ins.disp_offset)
     sorted_starts = sorted(starts)
     import bisect
 
@@ -194,8 +203,11 @@ def manifest_patches(manifest_paths, img, base, md, fds):
             for k, b in enumerate(data):
                 overlay[off + k] = b
             if w["kind"] in DWORD_VALUE_KINDS and len(data) == 4:
-                patch_sites.add(off)
-                dyn.update(range(off, off + 4))
+                if off in operands:
+                    patch_sites.add(off)
+                    dyn.update(range(off, off + 4))
+                else:                                # only what changes: 0x797777 is a jump target
+                    struct.update(off + k for k, b in enumerate(data) if b != img[off + k - base])
             elif w["kind"] == "replace_call_function" and len(data) == 5:
                 struct.add(off)                      # the E8; its rel32 is the hook's business
                 dyn.update(range(off + 1, off + 5))

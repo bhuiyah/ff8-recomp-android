@@ -735,6 +735,27 @@ repository.
   battle_menu_full on, the battle opened in the full view (header, tabs, enemy, party, deck, Close).
   Not tested: the Limit button beside Attack (no Limit was ready).
 
+## 2026-12-31: 0.4.39 -- the Ultimecia fight closed the game on the Remastered (#43)
+
+- Report (Retroid Pocket Duo, Remastered, no mods on): FAULT at 0x20000 in 0x8DCC00 (a memory clear) <- 0x797A20 <- 0x7979E0 <-
+  0x797840, twice, in the first fight with Ultimecia. That is battle effect 82 (0x7976C0 in the table at 0xC81774).
+- Cause: FFNx moves the Remastered's battle effects to a bigger buffer (patch_ff8_remastered_battle_effect_layout). For effect 82
+  it writes the dword at 0x797774, which is not an operand: its last byte turns "mov eax, [0x25C9F70]" at 0x797777 into "mov eax,
+  imm32". run_lift.py took every patch_code_dword for a live operand, and the run-time check (verify_code_writes) trusts
+  that list, so the load stayed: 0 from the empty buffer + 0x10000 + 0x10000 = 0x20000.
+- Fix (run_lift.py manifest_patches): a dword write is a live value only where it is exactly an instruction's imm32 or disp32; else
+  the bytes it changes are lifted as a patched-code variant. Of 251 dword sites in the Remastered's manifest, 4 are not
+  operands: 0x797774; 0x6626FC and 0x663827 ("mov word [esi+4], 0x8000" stored 0); 0x40F583 (inside a variant already).
+- The lift version changes: devices build the game again (several minutes), not only the link. The 2013 edition does not have these
+  effect patches (its C changes only in 0x40F579's byte check), but it is built again too.
+- Effect 82 is the angel that takes a knocked-out member away ("Absorbed into time...") before a replacement joins: an unnamed
+  enemy attack only (kernel.bin enemy attack 336). So the crash came whenever someone had stayed down for a while.
+- Thor (Remastered, a save at the Master Room): 0.4.38 crashed there at the same address as the report; 0.4.39 played the fight on,
+  Irvine -> Selphie -> Quistis, both absorbed, to the end of her first form. Not played: the later forms, the 2013 edition, and
+  whatever 0x6626FC / 0x663827 draw.
+- Testing trick: a hext mod that points other entries of 0xC81774 (code) and 0xC81DB8 (textures) at an effect (index = kernel id - 1)
+  plays it from any spell; Curaga showed the angel. files/steam/dry-run kept the save's achievement off Steam.
+
 ## 2026-12-30: 0.4.38 -- FF7Recomp 2.0.80 parity: auto escape, the guide app, the updater's window, the ARM64 message
 
 - Auto escape (FF7 #166): companion command 8 flips battle_menu_ff8.cpp's g_auto_escape ("esc" in the snapshot, off at each
